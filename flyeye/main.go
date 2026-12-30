@@ -33,18 +33,13 @@ func main() {
 	windowed := flag.Bool("windowed", false, "a window instead of the whole screen")
 	width := flag.Int("w", 1280, "window width, with -windowed")
 	height := flag.Int("h", 720, "window height, with -windowed")
-	replay := flag.String("replay", "", "read a recorded tick stream instead of standard input")
-	speed := flag.Float64("speed", 1, "how much of her time passes per second, when replaying")
+	socket := flag.String("connect", "", "watch the socket flyshell opened with -listen, instead of standard input")
 	scale := flag.Float64("scale", 0, "pixels per glyph pixel; 0 picks one from the screen height")
 	flag.Parse()
 
-	src, closeSrc, pace, err := open(*replay)
-	if err != nil {
+	s := newState()
+	if err := s.start(*socket); err != nil {
 		die(err)
-	}
-	defer closeSrc()
-	if pace > 0 {
-		pace = *speed
 	}
 
 	f, err := parseFont()
@@ -96,11 +91,6 @@ func main() {
 	if err != nil {
 		die(err)
 	}
-
-	s := newState()
-	go func() {
-		s.read(src, pace)
-	}()
 
 	for !win.ShouldClose() {
 		fw, fh := win.GetFramebufferSize() // not the window size, on a retina screen
@@ -160,7 +150,7 @@ func paint(r *renderer, s view, w, h, px float32) {
 	right(1, fmt.Sprintf("%.1fS", s.brainMs/1000), dim)
 	right(2, fmt.Sprintf("RISE %.2f", s.rise), white)
 	if !s.alive {
-		right(3, "ENDED", red)
+		right(3, "WAITING", red)
 	}
 
 	// the ring, down the left, below everything else

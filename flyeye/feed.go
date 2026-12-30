@@ -11,14 +11,17 @@ package main
 //	T <t_ms> <rise> <turnL> <turnR> <nest> <leave> <kc> <chL> <chR> <facing>
 //	<t_ms> <verb> <path> ...
 //
-// It arrives on standard input, so `flyshell -nest ... -tick | flyeye` works,
-// and so does `flyeye -replay session.tick`, which is how you work on the look
-// without waiting for a brain that runs at a third of real time.
+// It arrives either on standard input, so `flyshell -nest ... -tick | flyeye`
+// works, or from the socket flyshell opens with -listen, which is the one to
+// use while working: she keeps living in her own terminal and her brain stays
+// warm however many times this gets restarted. Down a pipe, closing this
+// window closes her stdout and kills her.
 
 import (
 	"bufio"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -68,14 +71,10 @@ func (s *state) snapshot() view {
 		ring: append([]string(nil), s.ring...)}
 }
 
-// read consumes the stream until it ends. Pace is how much brain time to let
-// pass per real second; zero means take it as fast as it arrives, which is
-// what a live fly wants.
-func (s *state) read(r io.Reader, pace float64) {
+// read consumes the stream until it ends.
+func (s *state) read(r io.Reader) {
 	in := bufio.NewScanner(r)
 	in.Buffer(make([]byte, 1<<20), 1<<20)
-	var lastT float64
-	var lastWall time.Time
 
 	for in.Scan() {
 		f := strings.Fields(in.Text())
@@ -114,19 +113,8 @@ func (s *state) read(r io.Reader, pace float64) {
 				}
 			}
 		}
-		t := s.brainMs
+		s.alive = true
 		s.mu.Unlock()
-
-		// replay pacing: hold each tick for as long as it lasted, divided by pace
-		if pace > 0 && f[0] == "T" {
-			if !lastWall.IsZero() && t > lastT {
-				want := time.Duration((t - lastT) / pace * float64(time.Millisecond))
-				if slept := time.Since(lastWall); want > slept {
-					time.Sleep(want - slept)
-				}
-			}
-			lastT, lastWall = t, time.Now()
-		}
 	}
 
 	s.mu.Lock()
@@ -134,21 +122,36 @@ func (s *state) read(r io.Reader, pace float64) {
 	s.mu.Unlock()
 }
 
-// open decides where the stream comes from.
-func open(replay string) (io.Reader, func(), float64, error) {
-	if replay != "" {
-		f, err := os.Open(replay)
-		if err != nil {
-			return nil, nil, 0, err
+// follow keeps a socket attached. It waits for the fly to appear, reads until
+// she goes away, and waits again — so this can be started before her, and
+// survives her being restarted.
+func (s *state) follow(path string) {
+	for {
+		c, err := net.Dial("unix", path)
+		if err == nil {
+			s.read(c)
+			c.Close()
 		}
-		return f, func() { f.Close() }, 1, nil
+		s.mu.Lock()
+		s.alive = false
+		s.mu.Unlock()
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+// start begins listening, whichever way was asked for.
+func (s *state) start(socket string) error {
+	if socket != "" {
+		go s.follow(socket)
+		return nil
 	}
 	st, err := os.Stdin.Stat()
 	if err == nil && st.Mode()&os.ModeCharDevice != 0 {
-		return nil, nil, 0, fmt.Errorf("nothing is piped in; try\n" +
-			"  flyshell -nest <dir> -tick | flyeye\n" +
-			"or work against a recording with\n" +
-			"  flyeye -replay session.tick -speed 8")
+		return fmt.Errorf("nothing to watch; either\n" +
+			"  flyshell -nest <dir> -listen /tmp/fly.sock   then   flyeye -connect /tmp/fly.sock\n" +
+			"or pipe her straight in\n" +
+			"  flyshell -nest <dir> -tick | flyeye")
 	}
-	return os.Stdin, func() {}, 0, nil
+	go s.read(os.Stdin)
+	return nil
 }

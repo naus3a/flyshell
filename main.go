@@ -66,6 +66,7 @@ func main() {
 	eggAge := flag.Float64("egg-age", 0, "age in seconds to stamp on a minted egg")
 	eggSeed := flag.Int64("egg-seed", 1, "which fragment a minted egg gets")
 	tick := flag.Bool("tick", false, "also print the machine-readable tick stream, for flyeye")
+	listenAt := flag.String("listen", "", "also publish the tick stream on this Unix socket, so renderers can come and go (implies -tick)")
 	logTicks := flag.Bool("log", false, "print every window to stderr: place, what she faces, the rise")
 	turnSign := flag.Float64("turn-sign", 1, "flip to -1 if she spins on the spot")
 	straight := flag.Int("straight", 4, "windows held on one heading before she walks into it")
@@ -164,11 +165,18 @@ func main() {
 			root: root, mem: *mem, lay: *lay, eggs: *eggsMax, windows: *windows,
 			hz: *hz, top: *top, turnGain: *turnGain, turnSign: *turnSign,
 			straight: *straight, bored: *bored, sight: *sight, levels: *levels, gestation: *gestation, eggShare: *eggShare, eggSegments: *eggSegments, nestGain: *nestGain,
-			leaveGain: *leaveGain, leak: *leak, log: *logTicks, tick: *tick,
+			leaveGain: *leaveGain, leak: *leak, log: *logTicks, tick: *tick || *listenAt != "",
 			nestSel: *nestSel, leaveSel: *leaveSel, sideScale: *sideScale, pheroHz: *pheroHz, pheroFull: *pheroFull, brainArgs: strings.Fields(*brainArgs),
 		})
 		if err != nil {
 			die(err)
+		}
+		if *listenAt != "" {
+			if f.hub, err = listen(*listenAt); err != nil {
+				die(err)
+			}
+			defer os.Remove(*listenAt)
+			fmt.Fprintf(os.Stderr, "# watching on %s\n", *listenAt)
 		}
 		f.types, f.avg = types, a
 		err = f.live()

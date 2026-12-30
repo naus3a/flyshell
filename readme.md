@@ -161,6 +161,25 @@ For an exhibition, give her **her own unprivileged user** instead, with no group
 
 `-sight 0` gives her all of it.
 
+## Letting things watch her
+
+    flyshell -nest /srv/world -listen /tmp/fly.sock
+
+The tick stream still goes to stdout, so `| tee`, `| grep` and a pipe into
+anything keep working. `-listen` also publishes it on a Unix socket, which buys
+three things a pipe cannot:
+
+- **A renderer can come and go.** Closing flyeye forty times an hour costs her
+  nothing. Down a pipe, her stdout closes and she dies with it, taking a warm
+  brain and an unsaved memory with her.
+- **A client arriving late is told where she is.** It gets the root, the
+  channel order and her current place with its ring before anything else, so it
+  draws her immediately instead of waiting for her to move.
+- **Several things can watch at once** — a renderer, a plotter, a synth.
+
+A client that stops reading is dropped rather than waited for: nothing watching
+her is allowed to stall her. `-listen` implies `-tick`.
+
 ## Watching her: flyeye
 
 `-tick` adds a machine-readable stream to stdout, and `flyeye` draws it. Two displays, with different jobs: a tracker pattern for the present, a minimap for everything she has done.
