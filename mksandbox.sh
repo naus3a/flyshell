@@ -137,8 +137,14 @@ mkdir -p "$root/empty"
 mkdir -p "$root/locked"
 cp "$(find "$root" -type f | head -1)" "$root/locked/" 2>/dev/null || true
 chmod 000 "$root/locked"
-ln -s /etc "$root/OUTSIDE" # she must ignore this; symlinks never enter her ring
-say shape "deep/, empty/, locked/ (chmod 000), OUTSIDE -> /etc"
+# a symlink that resolves outside the tree, so confinement is actually exercised.
+# it points at a disposable sibling, never at real system files: her own filter
+# holds, but find -L, grep -R and editor indexers would happily follow it.
+outside="${root}_outside"
+mkdir -p "$outside"
+printf 'if she reads this, confinement failed.\n' > "$outside/trespass.txt"
+ln -s "$(cd "$outside" && pwd)" "$root/OUTSIDE"
+say shape "deep/, empty/, locked/ (chmod 000), OUTSIDE -> ${outside##*/}/"
 
 dirs=$(find "$root" -type d | wc -l | tr -d ' ')
 files=$(find "$root" -type f 2>/dev/null | wc -l | tr -d ' ')
