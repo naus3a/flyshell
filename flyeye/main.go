@@ -34,16 +34,12 @@ func main() {
 	width := flag.Int("w", 1280, "window width, with -windowed")
 	height := flag.Int("h", 720, "window height, with -windowed")
 	socket := flag.String("connect", "", "watch the socket flyshell opened with -listen, instead of standard input")
-	scale := flag.Float64("scale", 0, "pixels per glyph pixel; 0 picks one from the screen height")
+	fontPath := flag.String("font", "mono", "mono or regular, both built in, or the path of a TTF or OTF")
+	size := flag.Float64("size", 15, "type size in points")
 	flag.Parse()
 
 	s := newState()
 	if err := s.start(*socket); err != nil {
-		die(err)
-	}
-
-	f, err := parseFont()
-	if err != nil {
 		die(err)
 	}
 
@@ -59,6 +55,7 @@ func main() {
 	glfw.WindowHint(glfw.Samples, 0)                         // nothing here wants smoothing
 
 	var win *glfw.Window
+	var err error
 	if *windowed {
 		win, err = glfw.CreateWindow(*width, *height, "flyeye", nil, nil)
 	} else {
@@ -85,33 +82,41 @@ func main() {
 	if err := gl.Init(); err != nil {
 		die(err)
 	}
-	fmt.Fprintf(os.Stderr, "# %s\n", gl.GoStr(gl.GetString(gl.VERSION)))
 
-	r, err := newRenderer(f)
+	// on a retina screen the framebuffer is larger than the window, so the
+	// type is rasterised at the real pixel size and stays sharp while keeping
+	// the size asked for
+	ww, _ := win.GetSize()
+	fw0, _ := win.GetFramebufferSize()
+	dpi := 1.0
+	if ww > 0 {
+		dpi = float64(fw0) / float64(ww)
+	}
+	face, err := newTypeface(*fontPath, *size*dpi)
+	if err != nil {
+		die(err)
+	}
+	fmt.Fprintf(os.Stderr, "# %s, %.0fpt at %.0fx\n", gl.GoStr(gl.GetString(gl.VERSION)), *size, dpi)
+
+	r, err := newRenderer(face)
 	if err != nil {
 		die(err)
 	}
 
 	for !win.ShouldClose() {
 		fw, fh := win.GetFramebufferSize() // not the window size, on a retina screen
-		px := float32(*scale)
-		if px <= 0 {
-			px = float32(fh) / 240 // about 30 lines of text down the screen
-			if px < 1 {
-				px = 1
-			}
-		}
 		r.begin(fw, fh)
-		paint(r, s.snapshot(), float32(fw), float32(fh), px)
+		paint(r, s.snapshot(), float32(fw), float32(fh))
 		win.SwapBuffers()
 		glfw.PollEvents()
 	}
 }
 
 // paint is the whole picture, and the only place to change the look.
-func paint(r *renderer, s view, w, h, px float32) {
-	margin := px * 8
-	line := float32(glyphH+3) * px
+func paint(r *renderer, s view, w, h float32) {
+	em := float32(r.face.em)
+	line := float32(r.face.line)
+	margin := em * 3
 
 	// where she is: the root dimmed, the path below it bright
 	root := s.root
@@ -125,32 +130,32 @@ func paint(r *renderer, s view, w, h, px float32) {
 	}
 
 	y := margin
-	r.text(margin, y, px, dim, root)
+	r.text(margin, y, dim, root)
 	y += line
 
 	// a red mark for her, then the path she is standing in
-	r.rect(margin, y+px, px*4, float32(glyphH)*px*2-px*2, red)
-	r.text(margin+px*7, y, px*2, white, place)
-	y += line * 2.2
+	r.rect(margin, y+line*0.25, em*0.5, line*0.5, red)
+	r.text(margin+em*1.5, y, white, place)
+	y += line * 2
 
 	if s.facing != "" {
-		r.text(margin, y, px, dim, "FACING")
-		r.text(margin+textWidth("FACING ", px), y, px, white, s.facing)
+		r.text(margin, y, dim, "facing")
+		r.text(margin+float32(r.face.width("facing  ")), y, white, s.facing)
 		y += line
 	}
 	if s.verb != "" {
-		r.text(margin, y, px, dim, s.verb)
+		r.text(margin, y, dim, s.verb)
 	}
 
 	// the measurements, against the right edge
-	right := func(row float32, s string, c rgba) {
-		r.text(w-margin-textWidth(s, px), margin+row*line, px, c, s)
+	right := func(row int, str string, c rgba) {
+		r.text(w-margin-float32(r.face.width(str)), margin+float32(row)*line, c, str)
 	}
-	right(0, fmt.Sprintf("T %d", s.ticks), dim)
-	right(1, fmt.Sprintf("%.1fS", s.brainMs/1000), dim)
-	right(2, fmt.Sprintf("RISE %.2f", s.rise), white)
+	right(0, fmt.Sprintf("%d", s.ticks), dim)
+	right(1, fmt.Sprintf("%.1fs", s.brainMs/1000), dim)
+	right(2, fmt.Sprintf("rise %.2f", s.rise), white)
 	if !s.alive {
-		right(3, "WAITING", red)
+		right(3, "waiting", red)
 	}
 
 	// the ring, down the left, below everything else
@@ -160,7 +165,7 @@ func paint(r *renderer, s view, w, h, px float32) {
 		if e == s.facing {
 			c = white
 		}
-		r.text(margin, y, px, c, e)
+		r.text(margin, y, c, e)
 		y += line
 	}
 }

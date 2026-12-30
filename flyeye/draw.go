@@ -2,10 +2,10 @@ package main
 
 // The whole of the drawing: one shader, one texture, one buffer.
 //
-// Everything on screen is a quad sampling the glyph atlas, text and
-// rectangles alike, because the atlas has one cell filled in solid. Each call
-// uploads its own geometry and draws it, which at a few dozen strings a frame
-// costs nothing and keeps this readable.
+// Everything on screen is a quad sampling the glyph atlas, text and rectangles
+// alike, because the atlas has one cell filled in solid. Each call uploads its
+// own geometry and draws it, which at a few dozen strings a frame costs
+// nothing and keeps this readable.
 
 import (
 	"fmt"
@@ -32,8 +32,11 @@ uniform sampler2D u_tex;
 uniform vec4 u_color;
 out vec4 frag;
 void main() {
-	if (texture(u_tex, v_uv).r < 0.5) discard;
-	frag = u_color;
+	// the atlas holds coverage, so it becomes alpha: the rasteriser's own
+	// antialiasing, blended rather than thresholded
+	float a = texture(u_tex, v_uv).r * u_color.a;
+	if (a <= 0.0) discard;
+	frag = vec4(u_color.rgb, a);
 }
 ` + "\x00"
 
@@ -51,7 +54,7 @@ type renderer struct {
 	posVBO, uvVBO uint32
 	tex           uint32
 	uRes, uColor  int32
-	font          *font
+	face          *typeface
 	pos, uv       []float32
 	w, h          int
 }
@@ -74,7 +77,7 @@ func compile(src string, kind uint32) (uint32, error) {
 	return s, nil
 }
 
-func newRenderer(f *font) (*renderer, error) {
+func newRenderer(f *typeface) (*renderer, error) {
 	vs, err := compile(vertexSrc, gl.VERTEX_SHADER)
 	if err != nil {
 		return nil, err
@@ -99,7 +102,7 @@ func newRenderer(f *font) (*renderer, error) {
 	gl.DeleteShader(vs)
 	gl.DeleteShader(fs)
 
-	r := &renderer{prog: prog, font: f}
+	r := &renderer{prog: prog, face: f}
 	gl.GenVertexArrays(1, &r.vao)
 	gl.BindVertexArray(r.vao)
 
@@ -128,6 +131,9 @@ func newRenderer(f *font) (*renderer, error) {
 	r.uRes = gl.GetUniformLocation(prog, gl.Str("u_res\x00"))
 	r.uColor = gl.GetUniformLocation(prog, gl.Str("u_color\x00"))
 	gl.Uniform1i(gl.GetUniformLocation(prog, gl.Str("u_tex\x00")), 0)
+
+	gl.Enable(gl.BLEND)
+	gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
 	return r, nil
 }
 
@@ -167,26 +173,25 @@ func (r *renderer) flush(c rgba) {
 	r.uv = r.uv[:0]
 }
 
-// text draws a string with its top left corner at x, y. One pixel of the glyph
-// becomes scale by scale pixels on screen, so it stays exact.
-func (r *renderer) text(x, y, scale float32, c rgba, s string) {
-	adv := float32(glyphW+1) * scale
+// text draws a string with the top of its line box at x, y. Positions are
+// whole pixels, because the glyphs were rasterised at this size and any
+// fraction would soften them.
+func (r *renderer) text(x, y float32, c rgba, s string) {
+	pen := int(x + 0.5)
+	top := int(y + 0.5)
+	w, h := float32(r.face.cellW), float32(r.face.cellH)
 	for i := 0; i < len(s); i++ {
+		g := r.face.at(s[i])
 		if s[i] != ' ' {
-			u0, v0, u1, v1 := r.font.cell(index(s[i]), glyphW, glyphH)
-			r.quad(x, y, float32(glyphW)*scale, float32(glyphH)*scale, u0, v0, u1, v1)
+			r.quad(float32(pen+g.offX), float32(top+r.face.ascent+g.offY), w, h, g.u0, g.v0, g.u1, g.v1)
 		}
-		x += adv
+		pen += g.advance
 	}
 	r.flush(c)
 }
 
-func textWidth(s string, scale float32) float32 {
-	return float32(len(s)) * float32(glyphW+1) * scale
-}
-
 func (r *renderer) rect(x, y, w, h float32, c rgba) {
-	u0, v0, u1, v1 := r.font.cell(solidCell, cellW, cellH)
+	u0, v0, u1, v1 := r.face.solid()
 	r.quad(x, y, w, h, u0, v0, u1, v1)
 	r.flush(c)
 }

@@ -1,7 +1,12 @@
 #!/bin/sh
 # Build a small tree for her to live in while you work on her.
 #
-#   ./mksandbox.sh sandbox
+#   ./mksandbox.sh
+#
+# The name starts with an underscore on purpose. The Go tooling skips
+# directories beginning with _ or . , and without that `go mod tidy` and
+# `go build ./...` walk into the locked/ directory this makes on purpose and
+# stop with a permission error.
 #
 # Not a world for the finished piece — that belongs in a real tree. This one is
 # shaped to exercise her: enough directories for the minimap to show structure,
@@ -14,7 +19,7 @@
 # Linux: each kind of material has several candidate sources and it takes the
 # first that exists, then says what it found.
 set -eu
-root=${1:-sandbox}
+root=${1:-_sandbox}
 [ -e "$root" ] && { echo "$root already exists; remove it or name another" >&2; exit 1; }
 
 say() { printf '  %-22s %s\n' "$1" "$2"; }
@@ -142,6 +147,13 @@ echo "$dirs directories, $files files, $(du -sh "$root" 2>/dev/null | cut -f1)"
 echo
 echo "next:"
 echo "  ./flyshell -average $root > average.txt"
-echo "  ./flyshell -nest $root -tick | ./flyeye"
+echo "  ./flyshell -nest $root -listen /tmp/fly.sock"
+echo "  ./flyeye/flyeye -connect /tmp/fly.sock"
 echo
 echo "remove it with: chmod 755 $root/locked && rm -rf $root"
+case $root in
+_* | .*) ;;
+*) echo
+	echo "note: $root does not start with _ or . , so the Go tooling will walk"
+	echo "      into $root/locked and stop with a permission error. Rename it." ;;
+esac

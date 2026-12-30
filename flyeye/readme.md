@@ -11,9 +11,10 @@ Escape or Q closes it.
 
 ## This pass
 
-Only where she is in the tree: the root dimmed, the place she stands in large
-with a red mark beside her, what she faces, the last thing she did, her ring
-down the left, and the counters against the right edge. The brain, the nest and
+Only where she is in the tree: the root dimmed, the place she stands in with a
+red mark beside her, what she faces, the last thing she did, her ring down the
+left, and the counters against the right edge. One type size throughout —
+hierarchy comes from weight and position, not from scale. The brain, the nest and
 the smells come next.
 
 ## Shape
@@ -22,8 +23,7 @@ the smells come next.
 |---|---|
 | `main.go` | the window, the loop, and `paint()` — the only place the look lives |
 | `draw.go` | one shader, one texture, one buffer; text and rectangles both |
-| `font.go` | the atlas |
-| `font_table.go` | a 5x7 glyph for every printable character, as a picture |
+| `font.go` | rasterising a face into an atlas |
 | `feed.go` | reading the tick stream, and keeping the socket attached |
 
 ## Choices
@@ -38,14 +38,13 @@ one cell of the atlas is filled in solid. Each call uploads its own geometry,
 which at a few dozen strings a frame costs nothing and keeps `draw.go` short
 enough to read in one sitting.
 
-**The font is a picture, not a table.** Editing a letterform means editing the
-dots in `font_table.go`. There is one line per character in ASCII order and the
-character itself is not written down, because one of them is a backtick and
-that would close the string.
-
-**Nearest filtering, integer scales.** Glyph pixels land on screen pixels, so
-nothing is ever soft. `-scale` sets how many screen pixels one glyph pixel
-becomes; left alone it picks a size from the screen height.
+**Real type, rasterised once.** Glyphs are rendered at the size they will be
+drawn, into one texture, and sampled at whole-pixel positions with nearest
+filtering — so they are exactly as sharp as the rasteriser made them, never
+scaled or resampled. Go Mono and Go Regular are built into the binary, so
+there is nothing to install: `-font mono`, `-font regular`, or the path of any
+TTF or OTF. `-size` is in points, and on a retina screen the glyphs are
+rasterised at the real pixel size so they stay sharp at the size asked for.
 
 **Two vertex buffers rather than one interleaved,** so every attribute starts
 at offset zero. That avoids `gl.PtrOffset`, which go-gl has deprecated, and

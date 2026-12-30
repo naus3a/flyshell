@@ -24,6 +24,14 @@
 
 GO ?= go
 
+# Never let a build wander off to download a different compiler. If something
+# in the tree wants a newer Go than the one installed, say so immediately
+# rather than fetching 200 MB over the gallery wifi the night before a show.
+# flyeye/go.mod pins its own go directive, which is what makes module
+# selection choose dependency versions that fit the toolchain instead of
+# raising the requirement to suit the newest.
+export GOTOOLCHAIN = local
+
 SHELL_SRC := $(wildcard *.go)
 EYE_SRC   := $(wildcard flyeye/*.go)
 
@@ -42,9 +50,14 @@ flyshell: $(SHELL_SRC) go.mod
 flyeye/flyeye: $(EYE_SRC) flyeye/go.sum
 	cd flyeye && $(GO) build -o flyeye .
 
-# the first build fetches the bindings; later ones do not
-flyeye/go.sum: flyeye/go.mod
+# Fetch what the sources import. This depends on the sources and not just on
+# go.mod, because adding an import to a .go file is what changes the dependency
+# list, and go.mod is not touched until tidy runs. The touch is there because
+# tidy leaves go.sum alone when nothing changed, which would otherwise make
+# this run on every single build.
+flyeye/go.sum: flyeye/go.mod $(EYE_SRC)
 	cd flyeye && $(GO) mod tidy
+	@touch $@
 
 tidy:
 	$(GO) mod tidy
