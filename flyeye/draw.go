@@ -1,16 +1,20 @@
-// Lines in space, unlit. One shader, one buffer, no texture, no shading
-// model: a vertex is a position and that is all, so what reaches the screen
-// is only where things are.
+// What reaches the screen: lines and letters, both unlit.
+//
+// Two programs. Lines carry a position and a flat colour, nothing else.
+// Letters are quads cut from the font atlas and turned to face the camera,
+// so a name stays readable from wherever you are standing while still
+// shrinking with distance like everything else in the space.
 package main
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/go-gl/gl/v3.3-core/gl"
 )
 
-const vertSrc = `#version 330 core
+const lineVert = `#version 330 core
 layout(location = 0) in vec3 aPos;
 uniform mat4 uMVP;
 void main() {
@@ -18,11 +22,33 @@ void main() {
 }
 ` + "\x00"
 
-const fragSrc = `#version 330 core
+const lineFrag = `#version 330 core
 uniform vec4 uColor;
 out vec4 fragColor;
 void main() {
 	fragColor = uColor;
+}
+` + "\x00"
+
+const textVert = `#version 330 core
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec2 aUV;
+uniform mat4 uMVP;
+out vec2 vUV;
+void main() {
+	vUV = aUV;
+	gl_Position = uMVP * vec4(aPos, 1.0);
+}
+` + "\x00"
+
+const textFrag = `#version 330 core
+in vec2 vUV;
+uniform vec4 uColor;
+uniform sampler2D uTex;
+out vec4 fragColor;
+void main() {
+	// the atlas holds coverage, which becomes alpha: no shading anywhere
+	fragColor = vec4(uColor.rgb, uColor.a * texture(uTex, vUV).r);
 }
 ` + "\x00"
 
@@ -35,11 +61,18 @@ var (
 )
 
 type renderer struct {
-	prog         uint32
-	vao, vbo     uint32
-	uMVP, uColor int32
-	verts        []float32 // x,y,z triples, cleared every flush
-	w, h         int
+	lineProg, lineVAO, lineVBO uint32
+	lineMVP, lineColor         int32
+	verts                      []float32 // x,y,z
+
+	textProg, textVAO           uint32
+	textPosVBO, textUVVBO, tex  uint32
+	textMVP, textColor, textTex int32
+	tpos                        []float32 // x,y,z
+	tuv                         []float32 // u,v
+
+	face *typeface
+	w, h int
 }
 
 func compile(src string, kind uint32) (uint32, error) {
@@ -61,96 +94,210 @@ func compile(src string, kind uint32) (uint32, error) {
 	return s, nil
 }
 
-func newRenderer() (*renderer, error) {
+func link(vertSrc, fragSrc string) (uint32, error) {
 	vs, err := compile(vertSrc, gl.VERTEX_SHADER)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	fs, err := compile(fragSrc, gl.FRAGMENT_SHADER)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
-
-	prog := gl.CreateProgram()
-	gl.AttachShader(prog, vs)
-	gl.AttachShader(prog, fs)
-	gl.LinkProgram(prog)
+	p := gl.CreateProgram()
+	gl.AttachShader(p, vs)
+	gl.AttachShader(p, fs)
+	gl.LinkProgram(p)
 
 	var ok int32
-	gl.GetProgramiv(prog, gl.LINK_STATUS, &ok)
+	gl.GetProgramiv(p, gl.LINK_STATUS, &ok)
 	if ok == gl.FALSE {
 		var n int32
-		gl.GetProgramiv(prog, gl.INFO_LOG_LENGTH, &n)
+		gl.GetProgramiv(p, gl.INFO_LOG_LENGTH, &n)
 		log := strings.Repeat("\x00", int(n)+1)
-		gl.GetProgramInfoLog(prog, n, nil, gl.Str(log))
-		return nil, fmt.Errorf("link: %s", log)
+		gl.GetProgramInfoLog(p, n, nil, gl.Str(log))
+		return 0, fmt.Errorf("link: %s", log)
 	}
 	gl.DeleteShader(vs)
 	gl.DeleteShader(fs)
+	return p, nil
+}
 
-	r := &renderer{prog: prog}
-	gl.GenVertexArrays(1, &r.vao)
-	gl.BindVertexArray(r.vao)
-	gl.GenBuffers(1, &r.vbo)
-	gl.BindBuffer(gl.ARRAY_BUFFER, r.vbo)
+func newRenderer(face *typeface) (*renderer, error) {
+	r := &renderer{face: face}
+
+	var err error
+	if r.lineProg, err = link(lineVert, lineFrag); err != nil {
+		return nil, err
+	}
+	gl.GenVertexArrays(1, &r.lineVAO)
+	gl.BindVertexArray(r.lineVAO)
+	gl.GenBuffers(1, &r.lineVBO)
+	gl.BindBuffer(gl.ARRAY_BUFFER, r.lineVBO)
 	gl.EnableVertexAttribArray(0)
 	gl.VertexAttribPointer(0, 3, gl.FLOAT, false, 0, nil)
+	gl.UseProgram(r.lineProg)
+	r.lineMVP = gl.GetUniformLocation(r.lineProg, gl.Str("uMVP\x00"))
+	r.lineColor = gl.GetUniformLocation(r.lineProg, gl.Str("uColor\x00"))
 
-	gl.UseProgram(prog)
-	r.uMVP = gl.GetUniformLocation(prog, gl.Str("uMVP\x00"))
-	r.uColor = gl.GetUniformLocation(prog, gl.Str("uColor\x00"))
+	if r.textProg, err = link(textVert, textFrag); err != nil {
+		return nil, err
+	}
+	gl.GenVertexArrays(1, &r.textVAO)
+	gl.BindVertexArray(r.textVAO)
+	// two buffers rather than one interleaved, so both attributes start at
+	// offset zero and no pointer arithmetic is needed
+	gl.GenBuffers(1, &r.textPosVBO)
+	gl.BindBuffer(gl.ARRAY_BUFFER, r.textPosVBO)
+	gl.EnableVertexAttribArray(0)
+	gl.VertexAttribPointer(0, 3, gl.FLOAT, false, 0, nil)
+	gl.GenBuffers(1, &r.textUVVBO)
+	gl.BindBuffer(gl.ARRAY_BUFFER, r.textUVVBO)
+	gl.EnableVertexAttribArray(1)
+	gl.VertexAttribPointer(1, 2, gl.FLOAT, false, 0, nil)
+
+	gl.GenTextures(1, &r.tex)
+	gl.BindTexture(gl.TEXTURE_2D, r.tex)
+	gl.PixelStorei(gl.UNPACK_ALIGNMENT, 1) // one byte per texel, rows unpadded
+	gl.TexImage2D(gl.TEXTURE_2D, 0, gl.R8, int32(face.w), int32(face.h), 0,
+		gl.RED, gl.UNSIGNED_BYTE, gl.Ptr(face.pixels))
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+
+	gl.UseProgram(r.textProg)
+	r.textMVP = gl.GetUniformLocation(r.textProg, gl.Str("uMVP\x00"))
+	r.textColor = gl.GetUniformLocation(r.textProg, gl.Str("uColor\x00"))
+	r.textTex = gl.GetUniformLocation(r.textProg, gl.Str("uTex\x00"))
+	gl.Uniform1i(r.textTex, 0)
 
 	gl.Enable(gl.DEPTH_TEST)
 	gl.DepthFunc(gl.LESS)
+	gl.Enable(gl.BLEND)
+	gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
 	return r, nil
 }
 
-// begin clears the frame and takes the framebuffer size, which on a retina
-// screen is larger than the window.
 func (r *renderer) begin(w, h int) {
 	r.w, r.h = w, h
 	gl.Viewport(0, 0, int32(w), int32(h))
 	gl.ClearColor(0, 0, 0, 1)
 	gl.Clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
 	r.verts = r.verts[:0]
+	r.tpos = r.tpos[:0]
+	r.tuv = r.tuv[:0]
 }
 
 func (r *renderer) line(a, b vec3) {
 	r.verts = append(r.verts, a.x, a.y, a.z, b.x, b.y, b.z)
 }
 
-// box draws the twelve edges of an axis-aligned cube.
+// ring is an unfilled circle lying flat on the XZ plane, so it is seen edge
+// on from within the plane and whole from above.
+func (r *renderer) ring(centre vec3, radius float32) {
+	segs := int(radius * 6)
+	if segs < 24 {
+		segs = 24
+	}
+	if segs > 160 {
+		segs = 160
+	}
+	prev := vec3{centre.x + radius, centre.y, centre.z}
+	for i := 1; i <= segs; i++ {
+		a := 2 * math.Pi * float64(i) / float64(segs)
+		p := vec3{
+			centre.x + radius*float32(math.Cos(a)),
+			centre.y,
+			centre.z + radius*float32(math.Sin(a)),
+		}
+		r.line(prev, p)
+		prev = p
+	}
+}
+
 func (r *renderer) box(centre vec3, side float32) {
 	h := side / 2
 	lo := vec3{centre.x - h, centre.y - h, centre.z - h}
 	hi := vec3{centre.x + h, centre.y + h, centre.z + h}
-
 	c := [8]vec3{
 		{lo.x, lo.y, lo.z}, {hi.x, lo.y, lo.z}, {hi.x, hi.y, lo.z}, {lo.x, hi.y, lo.z},
 		{lo.x, lo.y, hi.z}, {hi.x, lo.y, hi.z}, {hi.x, hi.y, hi.z}, {lo.x, hi.y, hi.z},
 	}
-	edges := [12][2]int{
-		{0, 1}, {1, 2}, {2, 3}, {3, 0}, // the far face
-		{4, 5}, {5, 6}, {6, 7}, {7, 4}, // the near face
-		{0, 4}, {1, 5}, {2, 6}, {3, 7}, // and the four between them
-	}
-	for _, e := range edges {
+	for _, e := range [12][2]int{
+		{0, 1}, {1, 2}, {2, 3}, {3, 0},
+		{4, 5}, {5, 6}, {6, 7}, {7, 4},
+		{0, 4}, {1, 5}, {2, 6}, {3, 7},
+	} {
 		r.line(c[e[0]], c[e[1]])
 	}
 }
 
-// flush sends everything queued since begin as one draw.
-func (r *renderer) flush(mvp mat4, c rgba) {
+// label writes a string centred on a point in space, on a quad turned to face
+// the camera. right and up come from the camera; scale is world units per
+// pixel of the atlas.
+func (r *renderer) label(centre vec3, s string, right, up vec3, scale float32) {
+	t := r.face
+	pen := -float32(t.width(s)) / 2
+	// the baseline sits half an ascent below the middle, which puts the ink
+	// of ordinary lower-case text on the point rather than above it
+	vshift := -float32(t.ascent) / 2
+
+	for i := 0; i < len(s); i++ {
+		g := t.at(s[i])
+		x0 := pen + float32(g.offX)
+		x1 := x0 + float32(t.cellW)
+		y0 := -float32(g.offY) + vshift // up is positive here, offY points down
+		y1 := y0 - float32(t.cellH)
+		pen += float32(g.advance)
+
+		at := func(x, y float32) vec3 {
+			return centre.
+				add(right.scale(x * scale)).
+				add(up.scale(y * scale))
+		}
+		tl, tr := at(x0, y0), at(x1, y0)
+		bl, br := at(x0, y1), at(x1, y1)
+
+		r.tpos = append(r.tpos,
+			tl.x, tl.y, tl.z, bl.x, bl.y, bl.z, br.x, br.y, br.z,
+			tl.x, tl.y, tl.z, br.x, br.y, br.z, tr.x, tr.y, tr.z)
+		r.tuv = append(r.tuv,
+			g.u0, g.v0, g.u0, g.v1, g.u1, g.v1,
+			g.u0, g.v0, g.u1, g.v1, g.u1, g.v0)
+	}
+}
+
+func (r *renderer) flushLines(mvp mat4, c rgba) {
 	if len(r.verts) == 0 {
 		return
 	}
-	gl.UseProgram(r.prog)
-	gl.BindVertexArray(r.vao)
-	gl.BindBuffer(gl.ARRAY_BUFFER, r.vbo)
+	gl.UseProgram(r.lineProg)
+	gl.BindVertexArray(r.lineVAO)
+	gl.BindBuffer(gl.ARRAY_BUFFER, r.lineVBO)
 	gl.BufferData(gl.ARRAY_BUFFER, len(r.verts)*4, gl.Ptr(r.verts), gl.STREAM_DRAW)
-
-	gl.UniformMatrix4fv(r.uMVP, 1, false, &mvp[0])
-	gl.Uniform4f(r.uColor, c.r, c.g, c.b, c.a)
+	gl.UniformMatrix4fv(r.lineMVP, 1, false, &mvp[0])
+	gl.Uniform4f(r.lineColor, c.r, c.g, c.b, c.a)
 	gl.DrawArrays(gl.LINES, 0, int32(len(r.verts)/3))
 	r.verts = r.verts[:0]
+}
+
+func (r *renderer) flushText(mvp mat4, c rgba) {
+	if len(r.tpos) == 0 {
+		return
+	}
+	gl.UseProgram(r.textProg)
+	gl.BindVertexArray(r.textVAO)
+	gl.ActiveTexture(gl.TEXTURE0)
+	gl.BindTexture(gl.TEXTURE_2D, r.tex)
+
+	gl.BindBuffer(gl.ARRAY_BUFFER, r.textPosVBO)
+	gl.BufferData(gl.ARRAY_BUFFER, len(r.tpos)*4, gl.Ptr(r.tpos), gl.STREAM_DRAW)
+	gl.BindBuffer(gl.ARRAY_BUFFER, r.textUVVBO)
+	gl.BufferData(gl.ARRAY_BUFFER, len(r.tuv)*4, gl.Ptr(r.tuv), gl.STREAM_DRAW)
+
+	gl.UniformMatrix4fv(r.textMVP, 1, false, &mvp[0])
+	gl.Uniform4f(r.textColor, c.r, c.g, c.b, c.a)
+	gl.DrawArrays(gl.TRIANGLES, 0, int32(len(r.tpos)/3))
+	r.tpos = r.tpos[:0]
+	r.tuv = r.tuv[:0]
 }

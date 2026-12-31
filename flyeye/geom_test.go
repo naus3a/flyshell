@@ -183,3 +183,234 @@ func TestWalk(t *testing.T) {
 		t.Fatalf("cap of 3 gave %d nodes, clipped=%v", tr2.nodes, tr2.clipped)
 	}
 }
+
+// ---- the arrangement ----
+
+func fakeTree(names []string, counts []int) *node {
+	root := &node{name: "root", path: "/r", dir: true}
+	for i, nm := range names {
+		d := &node{name: nm, path: "/r/" + nm, dir: true, depth: 1, parent: root}
+		for j := 0; j < counts[i]; j++ {
+			d.children = append(d.children, &node{
+				name: "f", path: d.path + "/f", depth: 2, parent: d,
+			})
+		}
+		root.children = append(root.children, d)
+	}
+	return root
+}
+
+var sandboxish = func() (*node, look) {
+	names := []string{"code", "deep", "docs", "empty", "locked", "prose", "tasteless", "twins", "words"}
+	counts := []int{3, 1, 3, 0, 0, 7, 2, 3, 5}
+	return fakeTree(names, counts), look{minRadius: 2, perElem: 1, pad: 0.35, jitter: 0.6}
+}
+
+// No two circles may cross, however the jitter falls.
+func TestNoOverlap(t *testing.T) {
+	root, lk := sandboxish()
+	ps := arrange(dirsOf(root), vec3{0, 0, 0}, lk)
+	if len(ps) != 9 {
+		t.Fatalf("placed %d, want 9", len(ps))
+	}
+	for i := range ps {
+		for j := i + 1; j < len(ps); j++ {
+			dx := ps[i].centre.x - ps[j].centre.x
+			dz := ps[i].centre.z - ps[j].centre.z
+			d := math.Sqrt(float64(dx*dx + dz*dz))
+			if min := float64(ps[i].radius + ps[j].radius); d < min-1e-4 {
+				t.Fatalf("%s and %s overlap: centres %.3f apart, radii sum %.3f",
+					ps[i].n.name, ps[j].n.name, d, min)
+			}
+		}
+	}
+}
+
+// Jitter at full strength must still not overlap, and must stay in its cell.
+func TestNoOverlapAtFullJitter(t *testing.T) {
+	root, lk := sandboxish()
+	lk.jitter, lk.pad = 1, 0
+	ps := arrange(dirsOf(root), vec3{0, 0, 0}, lk)
+	for i := range ps {
+		for j := i + 1; j < len(ps); j++ {
+			dx := ps[i].centre.x - ps[j].centre.x
+			dz := ps[i].centre.z - ps[j].centre.z
+			d := math.Sqrt(float64(dx*dx + dz*dz))
+			if min := float64(ps[i].radius + ps[j].radius); d < min-1e-4 {
+				t.Fatalf("%s and %s overlap at full jitter: %.3f < %.3f",
+					ps[i].n.name, ps[j].n.name, d, min)
+			}
+		}
+	}
+}
+
+// Everything lies flat on one plane, and an empty folder is still visible.
+func TestFlatAndVisible(t *testing.T) {
+	root, lk := sandboxish()
+	ps := arrange(dirsOf(root), vec3{0, 7, 0}, lk)
+	for _, p := range ps {
+		if !near(p.centre.y, 7) {
+			t.Fatalf("%s is off the plane at y=%v", p.n.name, p.centre.y)
+		}
+		if p.radius < lk.minRadius {
+			t.Fatalf("%s has radius %v, below the floor", p.n.name, p.radius)
+		}
+	}
+	// a folder holding more is drawn larger
+	var empty, prose float32
+	for _, p := range ps {
+		switch p.n.name {
+		case "empty":
+			empty = p.radius
+		case "prose":
+			prose = p.radius
+		}
+	}
+	if !(prose > empty) {
+		t.Fatalf("prose (7 things) is not larger than empty (0): %v vs %v", prose, empty)
+	}
+}
+
+// The same tree must arrange identically every time.
+func TestArrangeIsStable(t *testing.T) {
+	root, lk := sandboxish()
+	a := arrange(dirsOf(root), vec3{0, 0, 0}, lk)
+	b := arrange(dirsOf(root), vec3{0, 0, 0}, lk)
+	for i := range a {
+		if a[i].centre != b[i].centre || a[i].radius != b[i].radius {
+			t.Fatalf("%s moved between runs", a[i].n.name)
+		}
+	}
+	// and the nudge itself is a property of the path, not of the run
+	x1, z1 := jitterOf("/r/prose")
+	x2, z2 := jitterOf("/r/prose")
+	if x1 != x2 || z1 != z2 {
+		t.Fatal("jitterOf is not stable")
+	}
+	if x1 < -1 || x1 > 1 || z1 < -1 || z1 > 1 {
+		t.Fatalf("jitterOf out of range: %v, %v", x1, z1)
+	}
+	// different paths land differently, or the field would be a plain grid
+	x3, _ := jitterOf("/r/words")
+	if x1 == x3 {
+		t.Fatal("every folder got the same nudge")
+	}
+}
+
+// The camera main.go sets up must actually be looking at the level.
+func TestFramingSeesTheLevel(t *testing.T) {
+	root, lk := sandboxish()
+	ps := arrange(dirsOf(root), vec3{0, 0, 0}, lk)
+	e := extent(ps)
+	high, back := e*0.9, e*1.7
+	c := &camera{
+		pos:   vec3{0, high, back},
+		pitch: -float32(math.Atan2(float64(high), float64(back))),
+	}
+	mvp := perspective(60*math.Pi/180, 16.0/9.0, 0.1, 10000).mul(c.view())
+
+	for _, p := range ps {
+		for _, q := range []vec3{
+			p.centre,
+			{p.centre.x + p.radius, p.centre.y, p.centre.z},
+			{p.centre.x - p.radius, p.centre.y, p.centre.z},
+			{p.centre.x, p.centre.y, p.centre.z + p.radius},
+			{p.centre.x, p.centre.y, p.centre.z - p.radius},
+		} {
+			x, y, _, w := apply(mvp, q)
+			if w <= 0 {
+				t.Fatalf("%s is behind the camera", p.n.name)
+			}
+			if nx, ny := x/w, y/w; nx < -1 || nx > 1 || ny < -1 || ny > 1 {
+				t.Fatalf("%s falls outside the frame at ndc (%.2f, %.2f)", p.n.name, nx, ny)
+			}
+		}
+	}
+}
+
+// ---- the billboarded names ----
+
+// synthFace is a typeface with known metrics and no font file behind it, so
+// the placement arithmetic can be checked on its own.
+func synthFace() *typeface {
+	t := &typeface{w: 256, h: 256, cellW: 10, cellH: 16, ascent: 12, line: 20, em: 8}
+	for i := range t.glyphs {
+		t.glyphs[i] = glyph{u0: 0, v0: 0, u1: 1, v1: 1, offX: 0, offY: -12, advance: 8}
+	}
+	return t
+}
+
+func TestLabelIsCentred(t *testing.T) {
+	r := &renderer{face: synthFace()}
+	centre := vec3{5, 3, -7}
+	right, up := vec3{1, 0, 0}, vec3{0, 1, 0}
+	r.label(centre, "abcd", right, up, 1)
+
+	if got, want := len(r.tpos)/3, 4*6; got != want {
+		t.Fatalf("%d vertices for 4 characters, want %d", got, want)
+	}
+	if got, want := len(r.tuv)/2, 4*6; got != want {
+		t.Fatalf("%d uvs for 4 characters, want %d", got, want)
+	}
+
+	// the ink must straddle the point horizontally
+	var minX, maxX float32 = 1e9, -1e9
+	for i := 0; i < len(r.tpos); i += 3 {
+		if r.tpos[i] < minX {
+			minX = r.tpos[i]
+		}
+		if r.tpos[i] > maxX {
+			maxX = r.tpos[i]
+		}
+	}
+	mid := (minX + maxX) / 2
+	if math.Abs(float64(mid-centre.x)) > 1.01 { // half a cell of slop at most
+		t.Fatalf("text centred at x=%.2f, want %.2f", mid, centre.x)
+	}
+	if maxX <= centre.x || minX >= centre.x {
+		t.Fatalf("text does not straddle the point: %.2f to %.2f", minX, maxX)
+	}
+
+	// and straddle it vertically too, rather than hanging above or below
+	var minY, maxY float32 = 1e9, -1e9
+	for i := 1; i < len(r.tpos); i += 3 {
+		if r.tpos[i] < minY {
+			minY = r.tpos[i]
+		}
+		if r.tpos[i] > maxY {
+			maxY = r.tpos[i]
+		}
+	}
+	if maxY <= centre.y || minY >= centre.y {
+		t.Fatalf("text sits off the point vertically: %.2f to %.2f", minY, maxY)
+	}
+
+	// nothing may leave the plane the billboard basis defines
+	for i := 2; i < len(r.tpos); i += 3 {
+		if !near(r.tpos[i], centre.z) {
+			t.Fatalf("a vertex left the billboard plane: z=%v", r.tpos[i])
+		}
+	}
+}
+
+// Turned to face the camera, the name must lie in the plane the camera's own
+// right and up vectors span, whatever direction that is.
+func TestLabelFacesTheCamera(t *testing.T) {
+	c := &camera{sens: 0.01}
+	c.look(0, 0)
+	c.look(250, -80) // some arbitrary direction
+	right := c.right()
+	up := right.cross(c.forward())
+	fwd := c.forward()
+
+	r := &renderer{face: synthFace()}
+	centre := vec3{-3, 2, 11}
+	r.label(centre, "words", right, up, 0.5)
+
+	for i := 0; i < len(r.tpos); i += 3 {
+		v := vec3{r.tpos[i], r.tpos[i+1], r.tpos[i+2]}.sub(centre)
+		if d := v.dot(fwd); math.Abs(float64(d)) > 1e-4 {
+			t.Fatalf("a vertex is %v out of the plane facing the camera", d)
+		}
+	}
+}

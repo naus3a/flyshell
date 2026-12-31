@@ -39,6 +39,13 @@ func main() {
 	nest := flag.String("nest", "", "the tree she lives in: mapped on start")
 	maxNodes := flag.Int("max-nodes", 500000, "stop mapping after this many entries")
 	speed := flag.Float64("speed", 40, "camera units per second on the arrow keys")
+	fontName := flag.String("font", "mono", "mono or regular, both built in, or the path of a TTF or OTF")
+	textH := flag.Float64("text", 2.2, "world height of a line of type")
+	minR := flag.Float64("min-radius", 2, "radius of a folder holding nothing")
+	perElem := flag.Float64("per-elem", 1, "radius added per thing a folder holds")
+	pad := flag.Float64("pad", 0.35, "room around the largest circle, as a fraction of it")
+	jitter := flag.Float64("jitter", 0.6, "how far a folder may wander off its cell, 0 to 1")
+	byArea := flag.Bool("area", false, "count sets the area instead of the radius")
 	sens := flag.Float64("look", 0.0022, "camera radians per pixel of mouse")
 	fov := flag.Float64("fov", 60, "vertical field of view, in degrees")
 	flag.Parse()
@@ -57,7 +64,19 @@ func main() {
 			fmt.Fprintf(os.Stderr, "# stopped at -max-nodes %d: the picture is partial\n", *maxNodes)
 		}
 	}
-	_ = t // held for the next pass, when the tree is what gets drawn
+	if t == nil {
+		die(fmt.Errorf("-nest is required: there is nothing to draw without a tree"))
+	}
+
+	lk := look{
+		minRadius: float32(*minR), perElem: float32(*perElem),
+		pad: float32(*pad), jitter: float32(*jitter),
+	}
+	if *byArea {
+		lk.byArea = 1
+	}
+	level := arrange(dirsOf(t.root), vec3{0, 0, 0}, lk)
+	fmt.Fprintf(os.Stderr, "# %d folders at the root level\n", len(level))
 
 	if err := glfw.Init(); err != nil {
 		die(err)
@@ -89,8 +108,12 @@ func main() {
 	win.MakeContextCurrent()
 	glfw.SwapInterval(1)
 
+	// stand back far enough to hold the whole level, and look down at it
+	e := extent(level)
+	high, back := e*0.9, e*1.7
 	cam := &camera{
-		pos:   vec3{0, 0, 0},
+		pos:   vec3{0, high, back},
+		pitch: -float32(math.Atan2(float64(high), float64(back))),
 		speed: float32(*speed),
 		sens:  float32(*sens),
 	}
@@ -110,10 +133,22 @@ func main() {
 	}
 	fmt.Fprintf(os.Stderr, "# %s\n", gl.GoStr(gl.GetString(gl.VERSION)))
 
-	r, err := newRenderer()
+	ww, _ := win.GetSize()
+	fw0, _ := win.GetFramebufferSize()
+	dpi := 1.0
+	if ww > 0 {
+		dpi = float64(fw0) / float64(ww)
+	}
+	face, err := newTypeface(*fontName, 32*dpi) // rasterised large, scaled down in world
 	if err != nil {
 		die(err)
 	}
+
+	r, err := newRenderer(face)
+	if err != nil {
+		die(err)
+	}
+	textScale := float32(*textH) / float32(face.line)
 
 	last := glfw.GetTime()
 	for !win.ShouldClose() {
@@ -131,7 +166,7 @@ func main() {
 		}
 		mvp := perspective(float32(*fov)*math.Pi/180, aspect, 0.1, 10000).mul(cam.view())
 
-		paint(r, mvp)
+		paint(r, mvp, level, cam, textScale)
 
 		win.SwapBuffers()
 		glfw.PollEvents()
@@ -139,7 +174,17 @@ func main() {
 }
 
 // paint is the whole picture, and the only place to change the look.
-func paint(r *renderer, mvp mat4) {
-	r.box(vec3{0, 0, -50}, 20)
-	r.flush(mvp, white)
+func paint(r *renderer, mvp mat4, level []placed, cam *camera, textScale float32) {
+	for _, p := range level {
+		r.ring(p.centre, p.radius)
+	}
+	r.flushLines(mvp, white)
+
+	// the names turn with the camera, so they stay legible from anywhere
+	right := cam.right()
+	up := right.cross(cam.forward())
+	for _, p := range level {
+		r.label(p.centre, p.n.name, right, up, textScale)
+	}
+	r.flushText(mvp, white)
 }
