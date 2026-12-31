@@ -14,7 +14,7 @@ flybrain is looked up in flyshell's own folder, then in `../flybrain/flybrain`, 
     ./kctest.sh a.txt a-edited.txt other.bin  # do similar files feel similar to the fly?
     ./cond.sh bad.txt ok.txt                  # can it learn to dislike one of them?
     ./mksandbox.sh                             # a small tree to develop against
-    ./flyshell -nest ./_sandbox -lay -log     # let her live there and lay eggs
+    ./flyshell -nest ./_sandbox -log          # let her live there and lay eggs
     go build -o flyeye ./flyeye                # the display
     ./flyshell -nest ./sandbox -tick | ./flyeye
 
@@ -59,7 +59,9 @@ Egg-laying is the trace she leaves. A real gravid fly searches a site for second
 
 `MBON05` and `MBON20` are mushroom body outputs, not egg neurons, and the wiring does not say they mean this. They were picked because they carry enough spikes to decide with. They are also the neurons punishment depresses — but see below: that depression does not reach their firing, so the rise is about where she is and not about what she has learned. Re-point them with `-nest-group` and `-leave-group`.
 
-Eggs are only announced unless you pass `-lay`. Events go to stdout, one per line:
+She writes eggs by default; `-nolay` announces them and leaves the tree
+untouched. Either way the decision is emitted as `lay`, and only an egg that
+reached the disk is emitted as `egg`. Events go to stdout, one per line:
 
     2150 lay /tmp/world/logs 1
     7700 lay /tmp/world/src/deep 3
@@ -223,7 +225,7 @@ Piped rather than shown on a terminal, flyeye prints the same rows without the s
 | `-top` | 8 | channels per smell |
 | `-hz` | 100 | rate of the strongest channel |
 | `-nest` | | directory tree to live in |
-| `-lay` | off | really write eggs |
+| `-nolay` | off | announce eggs without writing them |
 | `-windows` | 400 | brain windows to live for (50 ms each) |
 | `-eggs` | 0 | stop after this many eggs |
 | `-memory` | | passed to flybrain, so what she learns survives |
