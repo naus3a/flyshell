@@ -1,0 +1,12 @@
+{
+	"nav": true,
+	"speed": 40,
+	"look": 0.0022,
+	"fov": 52,
+	"text": 1,
+	"min_radius": 2,
+	"per_elem": 1,
+	"pad": 0.35,
+	"jitter": 0.6,
+	"area": false
+}

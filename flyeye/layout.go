@@ -133,3 +133,17 @@ func dirsOf(n *node) []*node {
 	}
 	return out
 }
+
+// lookOf is the arrangement the current settings ask for.
+func lookOf(c config) look {
+	lk := look{
+		minRadius: float32(c.MinRadius),
+		perElem:   float32(c.PerElem),
+		pad:       float32(c.Pad),
+		jitter:    float32(c.Jitter),
+	}
+	if c.Area {
+		lk.byArea = 1
+	}
+	return lk
+}

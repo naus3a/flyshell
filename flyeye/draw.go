@@ -301,3 +301,60 @@ func (r *renderer) flushText(mvp mat4, c rgba) {
 	r.tpos = r.tpos[:0]
 	r.tuv = r.tuv[:0]
 }
+
+// ---- the overlay ----
+//
+// The debug panel is drawn in screen pixels with the same two programs: an
+// orthographic matrix in place of the camera's, and the atlas's one filled
+// cell standing in for a rectangle. Nothing new is needed on the GPU.
+
+// ortho maps pixels to clip space with the origin at the top left and y
+// growing downward, which is how the panel is laid out.
+func ortho(w, h float32) mat4 {
+	var m mat4
+	m[0] = 2 / w
+	m[5] = -2 / h
+	m[10] = -1
+	m[12] = -1
+	m[13] = 1
+	m[15] = 1
+	return m
+}
+
+func (r *renderer) quad(x0, y0, x1, y1, u0, v0, u1, v1 float32) {
+	r.tpos = append(r.tpos,
+		x0, y0, 0, x0, y1, 0, x1, y1, 0,
+		x0, y0, 0, x1, y1, 0, x1, y0, 0)
+	r.tuv = append(r.tuv,
+		u0, v0, u0, v1, u1, v1,
+		u0, v0, u1, v1, u1, v0)
+}
+
+// rect2d fills a rectangle in screen pixels.
+func (r *renderer) rect2d(x, y, w, h float32) {
+	u0, v0, u1, v1 := r.face.solid()
+	r.quad(x, y, x+w, y+h, u0, v0, u1, v1)
+}
+
+// text2d writes a string in screen pixels, left aligned, with x, y the top
+// left of its line box.
+func (r *renderer) text2d(x, y float32, s string, scale float32) {
+	t := r.face
+	pen := x
+	for i := 0; i < len(s); i++ {
+		g := t.at(s[i])
+		x0 := pen + float32(g.offX)*scale
+		y0 := y + float32(t.ascent+g.offY)*scale
+		r.quad(x0, y0, x0+float32(t.cellW)*scale, y0+float32(t.cellH)*scale,
+			g.u0, g.v0, g.u1, g.v1)
+		pen += float32(g.advance) * scale
+	}
+}
+
+func (r *renderer) widthPx(s string, scale float32) float32 {
+	return float32(r.face.width(s)) * scale
+}
+
+// overlayOn lifts the depth test so the panel sits above the space.
+func (r *renderer) overlayOn()  { gl.Disable(gl.DEPTH_TEST) }
+func (r *renderer) overlayOff() { gl.Enable(gl.DEPTH_TEST) }

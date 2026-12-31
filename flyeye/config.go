@@ -1,0 +1,105 @@
+// Settings, and the file they live in.
+//
+// Order of authority: the defaults below, then config.json if it is there,
+// then any flag actually given on the command line. So the file is what you
+// tuned last, and a flag is a deliberate override of it for one run.
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+)
+
+type config struct {
+	Nav       bool    `json:"nav"`
+	Speed     float64 `json:"speed"`
+	Look      float64 `json:"look"`
+	Fov       float64 `json:"fov"`
+	Text      float64 `json:"text"`
+	MinRadius float64 `json:"min_radius"`
+	PerElem   float64 `json:"per_elem"`
+	Pad       float64 `json:"pad"`
+	Jitter    float64 `json:"jitter"`
+	Area      bool    `json:"area"`
+}
+
+func defaults() config {
+	return config{
+		Nav:       false, // nothing moves until it is asked for
+		Speed:     40,
+		Look:      0.0022,
+		Fov:       60,
+		Text:      2.2,
+		MinRadius: 2,
+		PerElem:   1,
+		Pad:       0.35,
+		Jitter:    0.6,
+		Area:      false,
+	}
+}
+
+// loadConfig reads path over the defaults. A missing file is not a problem;
+// a malformed one is, and says so rather than being quietly ignored.
+func loadConfig(path string) (config, bool, error) {
+	c := defaults()
+	b, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return c, false, nil
+	}
+	if err != nil {
+		return c, false, err
+	}
+	if err := json.Unmarshal(b, &c); err != nil {
+		return defaults(), false, fmt.Errorf("%s: %w", path, err)
+	}
+	return c, true, nil
+}
+
+func (c config) save(path string) error {
+	b, err := json.MarshalIndent(c, "", "\t")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(b, '\n'), 0o644)
+}
+
+// fromFlags applies only the flags the user actually typed, so an untouched
+// flag never overwrites what the file says.
+func (c *config) fromFlags(set map[string]any) {
+	flag.Visit(func(f *flag.Flag) {
+		p, ok := set[f.Name]
+		if !ok {
+			return
+		}
+		switch v := p.(type) {
+		case *float64:
+			switch f.Name {
+			case "speed":
+				c.Speed = *v
+			case "look":
+				c.Look = *v
+			case "fov":
+				c.Fov = *v
+			case "text":
+				c.Text = *v
+			case "min-radius":
+				c.MinRadius = *v
+			case "per-elem":
+				c.PerElem = *v
+			case "pad":
+				c.Pad = *v
+			case "jitter":
+				c.Jitter = *v
+			}
+		case *bool:
+			switch f.Name {
+			case "area":
+				c.Area = *v
+			case "nav":
+				c.Nav = *v
+			}
+		}
+	})
+}
