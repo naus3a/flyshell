@@ -66,6 +66,7 @@ func newUI(c *config, path string) *ui {
 			{name: "triangle", kind: kFloat, f: &c.Tri},
 			{name: "file text", kind: kFloat, f: &c.FileText},
 			{name: "step", kind: kFloat, f: &c.Step, layout: true},
+			{name: "egg", kind: kFloat, f: &c.Egg, layout: true},
 		},
 	}
 }

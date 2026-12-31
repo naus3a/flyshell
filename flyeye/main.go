@@ -57,6 +57,7 @@ func main() {
 	byArea := flag.Bool("area", d.Area, "count sets the area instead of the radius")
 	pilot := flag.Bool("pilot", d.Pilot, "the fly drives the camera")
 	glideFor := flag.Float64("glide", d.Glide, "seconds to ease from one perch to the next")
+	eggR := flag.Float64("egg", d.Egg, "radius of one egg")
 	lift := flag.Float64("lift", d.Lift, "how far above the circle its contents sit")
 	cube := flag.Float64("cube", d.Cube, "side of the cube standing for a file")
 	tri := flag.Float64("tri", d.Tri, "size of the triangle standing for a subfolder")
@@ -73,7 +74,7 @@ func main() {
 		"min-radius": minR, "per-elem": perElem, "pad": pad, "jitter": jitter,
 		"area": byArea, "pilot": pilot, "glide": glideFor,
 		"lift": lift, "cube": cube, "tri": tri,
-		"file-text": fileText, "step": step,
+		"file-text": fileText, "step": step, "egg": eggR,
 	})
 	if found {
 		fmt.Fprintf(os.Stderr, "# settings from %s\n", *confPath)
@@ -94,10 +95,6 @@ func main() {
 		fmt.Fprintf(os.Stderr, "# stopped at -max-nodes %d: the picture is partial\n", *maxNodes)
 	}
 
-	sc := buildScene(t, cfg)
-	fmt.Fprintf(os.Stderr, "# %d folders, %d things on their edges, %d levels deep\n",
-		len(sc.discs), len(sc.allMarks()), t.deepest)
-
 	// she is optional: without a feed this is just a space to fly through
 	var fly *state
 	piped := false
@@ -113,6 +110,22 @@ func main() {
 			fmt.Fprintf(os.Stderr, "# watching %s\n", *socket)
 		}
 	}
+
+	laid := map[string]int{}
+	if fly != nil {
+		laid = fly.eggCounts()
+	}
+	sc := buildScene(t, cfg, laid)
+	var eggs, nests int
+	for _, dd := range sc.discs {
+		if n := len(dd.eggs); n > 0 {
+			eggs += n
+			nests++
+		}
+	}
+	fmt.Fprintf(os.Stderr, "# %d folders, %d things on their edges, %d levels deep\n",
+		len(sc.discs), len(sc.allMarks()), t.deepest)
+	fmt.Fprintf(os.Stderr, "# %d eggs already in %d nests\n", eggs, nests)
 
 	if err := glfw.Init(); err != nil {
 		die(err)
@@ -243,8 +256,10 @@ func main() {
 		die(err)
 	}
 	r.buildStatic(sc, &cfg)
+	r.buildEggs(sc, &cfg)
 
 	var g glide
+	eggVer := 0
 	warned := false
 	last := glfw.GetTime()
 	for !win.ShouldClose() {
@@ -257,9 +272,22 @@ func main() {
 			u.navDirty = false
 		}
 		if u.dirty {
-			sc = buildScene(t, cfg)
+			sc = buildScene(t, cfg, laid)
 			r.buildStatic(sc, &cfg)
+			r.buildEggs(sc, &cfg)
 			u.dirty = false
+		}
+
+		// a new egg changes fixed geometry, so the drawing is rebuilt then
+		// and only then, rather than being checked every frame
+		if fly != nil {
+			if ver := fly.snapshot().eggVer; ver != eggVer {
+				eggVer = ver
+				laid = fly.eggCounts()
+				sc = buildScene(t, cfg, laid)
+				r.buildStatic(sc, &cfg)
+				r.buildEggs(sc, &cfg)
+			}
 		}
 
 		cam.speed = float32(cfg.Speed)
@@ -321,6 +349,7 @@ func paint(r *renderer, mvp mat4, sc *scene, cam *camera, cfg *config, linePx fl
 	up := right.cross(cam.forward())
 
 	r.drawStatic(mvp, white)
+	r.drawEggs(mvp, white)
 
 	// a folder points down into itself; ".." points back up at the one above
 	for _, d := range sc.discs {

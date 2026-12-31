@@ -41,6 +41,7 @@ type view struct {
 	ticks   int
 	verb    string
 	alive   bool
+	eggVer  int // bumped per egg, so the drawing is rebuilt only when it must be
 }
 
 type state struct {
@@ -55,6 +56,7 @@ type state struct {
 	ticks   int
 	verb    string
 	eggs    map[string]int
+	eggVer  int
 	alive   bool // still receiving
 }
 
@@ -68,7 +70,8 @@ func (s *state) snapshot() view {
 	defer s.mu.Unlock()
 	return view{root: s.root, place: s.place, facing: s.facing, rise: s.rise,
 		brainMs: s.brainMs, ticks: s.ticks, verb: s.verb, alive: s.alive,
-		ring: append([]string(nil), s.ring...)}
+		eggVer: s.eggVer,
+		ring:   append([]string(nil), s.ring...)}
 }
 
 // read consumes the stream until it ends.
@@ -108,8 +111,11 @@ func (s *state) read(r io.Reader) {
 		default:
 			if len(f) > 2 {
 				s.verb = f[1]
-				if f[1] == "lay" {
+				// "lay" is the decision; "egg" is the one that reached the
+				// disk and can be found there, which is what gets drawn
+				if f[1] == "egg" {
 					s.eggs[f[2]]++
+					s.eggVer++
 				}
 			}
 		}
@@ -154,4 +160,17 @@ func (s *state) start(socket string) error {
 	}
 	go s.read(os.Stdin)
 	return nil
+}
+
+// eggCounts is what she has laid since this started watching, by place. It is
+// added to what was already on disk when the tree was walked, so restarting
+// this window counts the same eggs once.
+func (s *state) eggCounts() map[string]int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string]int, len(s.eggs))
+	for k, v := range s.eggs {
+		out[k] = v
+	}
+	return out
 }

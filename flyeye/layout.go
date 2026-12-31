@@ -44,6 +44,7 @@ type disc struct {
 	inward  float32 // the angle, from this centre, back toward the parent
 	level   int     // how many discs were placed before this one
 	marks   []mark  // what stands on the edge, in her order
+	eggs    []vec3  // her clutch, scattered through the body of the folder
 }
 
 // markNamed finds an entry of this folder's ring by the name flyshell uses
@@ -220,7 +221,9 @@ func ringMarks(d *disc, lk look) []mark {
 //
 // The descent is depth first, so a folder and everything under it stay near
 // each other in Y and a chain can be followed down by eye.
-func buildScene(t *tree, c config) *scene {
+// laid is what she has deposited since flyeye started watching, by place; it
+// is added to what the walk already found on disk.
+func buildScene(t *tree, c config, laid map[string]int) *scene {
 	lk := lookOf(c)
 	s := &scene{byPath: map[string]*disc{}}
 	if t == nil || t.root == nil {
@@ -234,7 +237,52 @@ func buildScene(t *tree, c config) *scene {
 	for _, d := range append([]*disc(nil), s.discs...) {
 		s.hang(d, lk)
 	}
+	for _, d := range s.discs {
+		spots := eggSpots(d.n.path, d.n.eggs+laid[d.n.path], d.radius)
+		for i := range spots { // the offsets are about the folder's middle
+			spots[i] = d.centre.add(spots[i])
+		}
+		d.eggs = spots
+	}
 	return s
+}
+
+// eggSpots scatters a clutch through the body of its folder: a random
+// direction and a random distance under the radius, so they sit all around
+// the middle in three dimensions rather than on the plane.
+//
+// Each position comes from the folder's path and the egg's number, so it is
+// the same every run. That matters more than it looks: eggs are uploaded as
+// fixed geometry, and anything re-randomised would jump every time the
+// drawing is rebuilt.
+func eggSpots(path string, n int, radius float32) []vec3 {
+	if n <= 0 {
+		return nil
+	}
+	out := make([]vec3, 0, n)
+	for i := 0; i < n; i++ {
+		h := fnv.New64a()
+		h.Write([]byte(path))
+		h.Write([]byte{byte(i), byte(i >> 8), byte(i >> 16)})
+		v := h.Sum64()
+
+		const span = 1 << 21
+		u := func(shift uint) float64 {
+			return float64((v>>shift)&(span-1)) / float64(span)
+		}
+		// a direction spread evenly over the sphere, not bunched at the poles
+		cosT := 2*u(0) - 1
+		sinT := math.Sqrt(1 - cosT*cosT)
+		phi := 2 * math.Pi * u(21)
+		dist := float64(radius) * u(42)
+
+		out = append(out, vec3{
+			x: float32(dist * sinT * math.Cos(phi)),
+			y: float32(dist * cosT),
+			z: float32(dist * sinT * math.Sin(phi)),
+		})
+	}
+	return out
 }
 
 // hang places a disc's ring, then a disc under every subfolder in it.
