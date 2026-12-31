@@ -35,6 +35,7 @@ type config struct {
 	Glow      float64 `json:"glow"`
 	Blur      float64 `json:"blur"`
 	Rounds    float64 `json:"rounds"`
+	Gap       float64 `json:"gap"`
 }
 
 func defaults() config {
@@ -53,7 +54,7 @@ func defaults() config {
 		Cube:      0.9,
 		Tri:       1.1,
 		FileText:  1.1,
-		Step:      3,
+		Step:      4,    // must exceed lift + gap, or a line down has no room
 		Pilot:     true, // she flies it; navigation takes the controls back
 		Glide:     0.5,  // seconds to ease from one perch to the next
 		Egg:       0.35, // radius of one egg
@@ -61,6 +62,11 @@ func defaults() config {
 		Glow:      0.75, // how much of the blurred frame is laid underneath
 		Blur:      2.0,  // texels per tap, in the half size glow buffer
 		Rounds:    2,    // how many times the two blur passes are run
+		// where the line down stops, above the middle of the ".." below it.
+		// It has to clear the triangle and the name above that, which at the
+		// sizes here comes to tri/2 + file text * 1.2, or about 1.9: this
+		// leaves a little air over that.
+		Gap: 2.2,
 	}
 }
 
@@ -138,6 +144,8 @@ func (c *config) fromFlags(set map[string]any) {
 				c.Blur = *v
 			case "rounds":
 				c.Rounds = *v
+			case "gap":
+				c.Gap = *v
 			}
 		case *bool:
 			switch f.Name {

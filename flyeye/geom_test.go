@@ -582,7 +582,7 @@ func deepTree() *tree {
 
 func TestEveryFolderGetsADisc(t *testing.T) {
 	tr := deepTree()
-	s := buildScene(tr, defaults())
+	s := buildScene(tr, defaults(), nil)
 
 	var want int
 	var count func(*node)
@@ -607,7 +607,7 @@ func TestEveryFolderGetsADisc(t *testing.T) {
 
 // Nothing can overlap, because nothing shares a plane.
 func TestDiscsNeverShareAPlane(t *testing.T) {
-	s := buildScene(deepTree(), defaults())
+	s := buildScene(deepTree(), defaults(), nil)
 	seen := map[float32][]string{}
 	for _, d := range s.discs {
 		if d.parent == nil {
@@ -623,7 +623,7 @@ func TestDiscsNeverShareAPlane(t *testing.T) {
 }
 
 func TestEachDiscIsBelowItsParent(t *testing.T) {
-	s := buildScene(deepTree(), defaults())
+	s := buildScene(deepTree(), defaults(), nil)
 	c := defaults()
 	for _, d := range s.discs {
 		if d.parent == nil {
@@ -644,7 +644,7 @@ func TestEachDiscIsBelowItsParent(t *testing.T) {
 func TestHangingGeometry(t *testing.T) {
 	c := defaults()
 	lk := lookOf(c)
-	s := buildScene(deepTree(), c)
+	s := buildScene(deepTree(), c, nil)
 
 	byNode := map[*node]*disc{}
 	for _, d := range s.discs {
@@ -686,7 +686,8 @@ func TestHangingGeometry(t *testing.T) {
 		}
 	}
 
-	// every line runs straight down, from a triangle to a contact point
+	// every line runs straight down, and meets what can actually be seen:
+	// the parent's circle at the top, the point of the ".." triangle below
 	for _, dp := range s.drops {
 		if !near(dp[0].x, dp[1].x) || !near(dp[0].z, dp[1].z) {
 			t.Fatalf("a line is not vertical: %+v to %+v", dp[0], dp[1])
@@ -695,12 +696,51 @@ func TestHangingGeometry(t *testing.T) {
 			t.Fatalf("a line does not go down: %v to %v", dp[0].y, dp[1].y)
 		}
 	}
+	for _, d := range s.discs {
+		if d.parent == nil {
+			continue
+		}
+		var found bool
+		for _, dp := range s.drops {
+			if !near(dp[0].x, d.contact.x) || !near(dp[0].z, d.contact.z) {
+				continue
+			}
+			found = true
+			// the top sits on the parent's circle, not above it on the ring
+			if !near(dp[0].y, d.parent.centre.y) {
+				t.Fatalf("%s: the line starts at y=%v, want the circle at %v",
+					d.n.name, dp[0].y, d.parent.centre.y)
+			}
+			r := math.Hypot(float64(dp[0].x-d.parent.centre.x),
+				float64(dp[0].z-d.parent.centre.z))
+			if math.Abs(r-float64(d.parent.radius)) > 1e-4 {
+				t.Fatalf("%s: the line leaves %v from the parent's middle, want %v on its edge",
+					d.n.name, r, d.parent.radius)
+			}
+			// and the bottom stops short, by the gap that is set
+			if want := d.contact.y + float32(c.Gap); !near(dp[1].y, want) {
+				t.Fatalf("%s: the line ends at y=%v, want %v", d.n.name, dp[1].y, want)
+			}
+			if dp[1].y >= dp[0].y {
+				t.Fatalf("%s: the line is upside down", d.n.name)
+			}
+			// which must clear the triangle and the name standing above it
+			name := d.contact.y + nameGap(mark{kind: markUp}, &c) + float32(c.FileText)/2
+			if dp[1].y < name {
+				t.Fatalf("%s: the line ends at %v, inside the \"..\" text which "+
+					"reaches %v", d.n.name, dp[1].y, name)
+			}
+		}
+		if !found {
+			t.Fatalf("%s has no line down to it", d.n.name)
+		}
+	}
 }
 
 // ".." stands where the line lands, and only where she would have one.
 func TestDotDot(t *testing.T) {
 	c := defaults()
-	s := buildScene(deepTree(), c)
+	s := buildScene(deepTree(), c, nil)
 
 	for _, d := range s.discs {
 		ms := ringMarks(d, lookOf(c))
@@ -734,13 +774,67 @@ func TestDotDot(t *testing.T) {
 
 func TestSceneIsStable(t *testing.T) {
 	c := defaults()
-	a, b := buildScene(deepTree(), c), buildScene(deepTree(), c)
+	a, b := buildScene(deepTree(), c, nil), buildScene(deepTree(), c, nil)
 	if len(a.discs) != len(b.discs) {
 		t.Fatal("the tree placed differently between runs")
 	}
 	for i := range a.discs {
 		if a.discs[i].centre != b.discs[i].centre || a.discs[i].radius != b.discs[i].radius {
 			t.Fatalf("%s moved between runs", a.discs[i].n.name)
+		}
+	}
+}
+
+// No combination of settings may turn a line upside down, however hard the
+// gap is pushed against the room there is.
+func TestLinesNeverInvert(t *testing.T) {
+	for _, step := range []float64{0.5, 1, 3, 4, 20} {
+		for _, gap := range []float64{0, 1, 2.2, 5, 50} {
+			for _, lift := range []float64{0, 1.2, 4} {
+				c := defaults()
+				c.Step, c.Gap, c.Lift = step, gap, lift
+				s := buildScene(deepTree(), c, nil)
+				for _, dp := range s.drops {
+					if dp[1].y >= dp[0].y {
+						t.Fatalf("step=%v gap=%v lift=%v: a line runs from %v up to %v",
+							step, gap, lift, dp[0].y, dp[1].y)
+					}
+					if !near(dp[0].x, dp[1].x) || !near(dp[0].z, dp[1].z) {
+						t.Fatalf("step=%v gap=%v lift=%v: a line is not vertical",
+							step, gap, lift)
+					}
+				}
+			}
+		}
+	}
+}
+
+// At the settings that ship, the line must clear the ".." and its name
+// without being clamped, or the default is not actually usable.
+func TestDefaultGapClearsTheNameWithoutClamping(t *testing.T) {
+	c := defaults()
+	if room := c.Step - c.Lift; room <= c.Gap {
+		t.Fatalf("the defaults leave %v of room for a gap of %v: the line "+
+			"would always be clamped", room, c.Gap)
+	}
+	s := buildScene(deepTree(), c, nil)
+	for _, d := range s.discs {
+		if d.parent == nil {
+			continue
+		}
+		for _, dp := range s.drops {
+			if !near(dp[0].x, d.contact.x) || !near(dp[0].z, d.contact.z) {
+				continue
+			}
+			if want := d.contact.y + float32(c.Gap); !near(dp[1].y, want) {
+				t.Fatalf("%s: the default gap was clamped, %v instead of %v",
+					d.n.name, dp[1].y, want)
+			}
+			top := d.contact.y + nameGap(mark{kind: markUp}, &c) + float32(c.FileText)/2
+			if dp[1].y < top {
+				t.Fatalf("%s: the line ends at %v, inside the name that reaches %v",
+					d.n.name, dp[1].y, top)
+			}
 		}
 	}
 }

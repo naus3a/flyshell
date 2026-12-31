@@ -62,6 +62,7 @@ func main() {
 	glowStr := flag.Float64("glow", d.Glow, "how much of the blurred frame is laid underneath")
 	blurPx := flag.Float64("blur", d.Blur, "texels per blur tap")
 	rounds := flag.Float64("rounds", d.Rounds, "how many times the blur is run")
+	gap := flag.Float64("gap", d.Gap, "where the line down stops above the folder it reaches")
 	lift := flag.Float64("lift", d.Lift, "how far above the circle its contents sit")
 	cube := flag.Float64("cube", d.Cube, "side of the cube standing for a file")
 	tri := flag.Float64("tri", d.Tri, "size of the triangle standing for a subfolder")
@@ -80,6 +81,7 @@ func main() {
 		"lift": lift, "cube": cube, "tri": tri,
 		"file-text": fileText, "step": step, "egg": eggR,
 		"line-width": lineW, "glow": glowStr, "blur": blurPx, "rounds": rounds,
+		"gap": gap,
 	})
 	if found {
 		fmt.Fprintf(os.Stderr, "# settings from %s\n", *confPath)
