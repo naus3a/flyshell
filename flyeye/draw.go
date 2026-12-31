@@ -76,6 +76,8 @@ type renderer struct {
 	// camera-facing parts are rebuilt per frame.
 	staticVAO, staticVBO uint32
 	staticN              int32
+	eggVAO, eggVBO       uint32
+	eggN                 int32
 
 	face *typeface
 	w, h int
@@ -144,6 +146,13 @@ func newRenderer(face *typeface) (*renderer, error) {
 	gl.UseProgram(r.lineProg)
 	r.lineMVP = gl.GetUniformLocation(r.lineProg, gl.Str("uMVP\x00"))
 	r.lineColor = gl.GetUniformLocation(r.lineProg, gl.Str("uColor\x00"))
+
+	gl.GenVertexArrays(1, &r.eggVAO)
+	gl.BindVertexArray(r.eggVAO)
+	gl.GenBuffers(1, &r.eggVBO)
+	gl.BindBuffer(gl.ARRAY_BUFFER, r.eggVBO)
+	gl.EnableVertexAttribArray(0)
+	gl.VertexAttribPointer(0, 3, gl.FLOAT, false, 0, nil)
 
 	gl.GenVertexArrays(1, &r.staticVAO)
 	gl.BindVertexArray(r.staticVAO)
@@ -405,9 +414,11 @@ func (r *renderer) buildStatic(s *scene, c *config) {
 	for _, d := range s.discs {
 		r.ring(d.centre, d.radius)
 	}
-	for _, m := range s.marks {
-		if m.kind == markFile {
-			r.box(m.at, float32(c.Cube))
+	for _, d := range s.discs {
+		for _, m := range d.marks {
+			if m.kind == markFile {
+				r.box(m.at, float32(c.Cube))
+			}
 		}
 	}
 	for _, dp := range s.drops {
@@ -437,4 +448,62 @@ func (r *renderer) triUp(centre vec3, size float32, right, up vec3) {
 	r.line(bl, br)
 	r.line(br, apex)
 	r.line(apex, bl)
+}
+
+// sphere is a wireframe egg: three great circles, one in each plane. Enough
+// to read as a ball from any angle, and nothing more.
+func (r *renderer) sphere(centre vec3, radius float32, segs int) {
+	for axis := 0; axis < 3; axis++ {
+		var prev vec3
+		for i := 0; i <= segs; i++ {
+			a := 2 * math.Pi * float64(i) / float64(segs)
+			c := float32(math.Cos(a)) * radius
+			s := float32(math.Sin(a)) * radius
+			var p vec3
+			switch axis {
+			case 0:
+				p = vec3{centre.x + c, centre.y + s, centre.z}
+			case 1:
+				p = vec3{centre.x + c, centre.y, centre.z + s}
+			default:
+				p = vec3{centre.x, centre.y + c, centre.z + s}
+			}
+			if i > 0 {
+				r.line(prev, p)
+			}
+			prev = p
+		}
+	}
+}
+
+// ---- the eggs, which get a buffer of their own ----
+//
+// They are fixed geometry like the rings, but kept apart so they can be
+// coloured, dimmed or animated without touching anything else.
+
+func (r *renderer) buildEggs(s *scene, c *config) {
+	r.verts = r.verts[:0]
+	for _, d := range s.discs {
+		for _, e := range d.eggs {
+			r.sphere(e, float32(c.Egg), 14)
+		}
+	}
+	r.eggN = int32(len(r.verts) / 3)
+	gl.BindVertexArray(r.eggVAO)
+	gl.BindBuffer(gl.ARRAY_BUFFER, r.eggVBO)
+	if len(r.verts) > 0 {
+		gl.BufferData(gl.ARRAY_BUFFER, len(r.verts)*4, gl.Ptr(r.verts), gl.STATIC_DRAW)
+	}
+	r.verts = r.verts[:0]
+}
+
+func (r *renderer) drawEggs(mvp mat4, c rgba) {
+	if r.eggN == 0 {
+		return
+	}
+	gl.UseProgram(r.lineProg)
+	gl.BindVertexArray(r.eggVAO)
+	gl.UniformMatrix4fv(r.lineMVP, 1, false, &mvp[0])
+	gl.Uniform4f(r.lineColor, c.r, c.g, c.b, c.a)
+	gl.DrawArrays(gl.LINES, 0, r.eggN)
 }

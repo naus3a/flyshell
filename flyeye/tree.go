@@ -7,6 +7,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,6 +22,7 @@ type node struct {
 	path     string
 	dir      bool
 	size     int64
+	eggs     int // records in this folder's .eggs file, counted at startup
 	depth    int
 	parent   *node
 	children []*node
@@ -71,6 +73,7 @@ func (t *tree) descend(n *node, cap int) {
 	names := make([]string, 0, len(ents))
 	for _, e := range ents {
 		if e.Name() == eggName {
+			n.eggs = eggsAt(n.path) // her clutch: furniture, never a ring entry
 			continue
 		}
 		names = append(names, e.Name())
@@ -147,4 +150,16 @@ func splitPath(rel string) []string {
 		}
 	}
 	return out
+}
+
+// eggsAt counts the eggs in a folder, the same way flyshell does: one record
+// per ";; laid " line in the single .eggs file it appends to. Reading these
+// is cheap next to walking the tree, and far more reliable than guessing from
+// the file size, since an egg grows with how much she has learned.
+func eggsAt(dir string) int {
+	b, err := os.ReadFile(filepath.Join(dir, eggName))
+	if err != nil {
+		return 0
+	}
+	return bytes.Count(b, []byte(";; laid "))
 }

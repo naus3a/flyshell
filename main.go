@@ -52,7 +52,8 @@ func main() {
 	limit := flag.Int("n", 5000, "most files to sample with -average")
 	labels := flag.String("labels", "", "flybrain label file that lists the ORN types (default: "+labelFile+" next to flybrain)")
 	nest := flag.String("nest", "", "live in this directory tree: smell it, walk it, lay eggs")
-	lay := flag.Bool("lay", false, "really write eggs (a ."+"eggs file per place); without it they are only announced")
+	lay := flag.Bool("lay", true, "write eggs (a ."+"eggs file per place); on by default, kept so older commands still parse")
+	noLay := flag.Bool("nolay", false, "do not write eggs: announce them and leave the tree untouched")
 	gestation := flag.Int("gestation", 200, "windows an egg waits for her memory before being written without it")
 	eggShare := flag.Float64("egg-share", 0.25, "fraction of what she has learned that goes into one egg")
 	eggSegments := flag.Int("egg-segments", 3, "contiguous runs that fraction is taken in")
@@ -162,7 +163,7 @@ func main() {
 			die(fmt.Errorf("%s is not a directory to live in", *nest))
 		}
 		f, err := launch(brain, nestCfg{
-			root: root, mem: *mem, lay: *lay, eggs: *eggsMax, windows: *windows,
+			root: root, mem: *mem, lay: *lay && !*noLay, eggs: *eggsMax, windows: *windows,
 			hz: *hz, top: *top, turnGain: *turnGain, turnSign: *turnSign,
 			straight: *straight, bored: *bored, sight: *sight, levels: *levels, gestation: *gestation, eggShare: *eggShare, eggSegments: *eggSegments, nestGain: *nestGain,
 			leaveGain: *leaveGain, leak: *leak, log: *logTicks, tick: *tick || *listenAt != "",
