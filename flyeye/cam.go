@@ -146,3 +146,16 @@ func (c *camera) step(win *glfw.Window, dt float64) {
 	}
 	c.pos = c.pos.add(d.norm().scale(c.speed * float32(dt)))
 }
+
+// aimAt turns the camera to look at a point, leaving it where it is. Y stays
+// up: there is no roll, so looking level at something on the ring keeps the
+// up vector exactly on the Y axis.
+func (c *camera) aimAt(target vec3) {
+	d := target.sub(c.pos)
+	if d.dot(d) < 1e-12 {
+		return // nowhere to look: leave the angles alone
+	}
+	n := d.norm()
+	c.yaw = float32(math.Atan2(float64(-n.x), float64(-n.z)))
+	c.pitch = float32(math.Asin(float64(n.y)))
+}

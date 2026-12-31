@@ -38,6 +38,7 @@ func main() {
 	height := flag.Int("h", 720, "window height, with -windowed")
 	nest := flag.String("nest", "", "the tree she lives in: mapped on start")
 	maxNodes := flag.Int("max-nodes", 500000, "stop mapping after this many entries")
+	socket := flag.String("connect", "", "watch the socket flyshell opened with -listen, instead of standard input")
 	confPath := flag.String("config", "config.json", "settings, written by the debug panel")
 	fontName := flag.String("font", "mono", "mono or regular, both built in, or the path of a TTF or OTF")
 	uiPx := flag.Float64("ui", 13, "debug panel type size, in points")
@@ -54,6 +55,7 @@ func main() {
 	pad := flag.Float64("pad", d.Pad, "room around the largest circle, as a fraction of it")
 	jitter := flag.Float64("jitter", d.Jitter, "how far a folder may wander off its cell, 0 to 1")
 	byArea := flag.Bool("area", d.Area, "count sets the area instead of the radius")
+	pilot := flag.Bool("pilot", d.Pilot, "the fly drives the camera")
 	lift := flag.Float64("lift", d.Lift, "how far above the circle its contents sit")
 	cube := flag.Float64("cube", d.Cube, "side of the cube standing for a file")
 	tri := flag.Float64("tri", d.Tri, "size of the triangle standing for a subfolder")
@@ -68,7 +70,7 @@ func main() {
 	cfg.fromFlags(map[string]any{
 		"nav": nav, "speed": speed, "look": sens, "fov": fov, "text": textH,
 		"min-radius": minR, "per-elem": perElem, "pad": pad, "jitter": jitter,
-		"area": byArea, "lift": lift, "cube": cube, "tri": tri,
+		"area": byArea, "pilot": pilot, "lift": lift, "cube": cube, "tri": tri,
 		"file-text": fileText, "step": step,
 	})
 	if found {
@@ -92,7 +94,23 @@ func main() {
 
 	sc := buildScene(t, cfg)
 	fmt.Fprintf(os.Stderr, "# %d folders, %d things on their edges, %d levels deep\n",
-		len(sc.discs), len(sc.marks), t.deepest)
+		len(sc.discs), len(sc.allMarks()), t.deepest)
+
+	// she is optional: without a feed this is just a space to fly through
+	var fly *state
+	piped := false
+	if st, err := os.Stdin.Stat(); err == nil && st.Mode()&os.ModeCharDevice == 0 {
+		piped = true
+	}
+	if *socket != "" || piped {
+		fly = newState()
+		if err := fly.start(*socket); err != nil {
+			die(err)
+		}
+		if *socket != "" {
+			fmt.Fprintf(os.Stderr, "# watching %s\n", *socket)
+		}
+	}
 
 	if err := glfw.Init(); err != nil {
 		die(err)
@@ -133,13 +151,12 @@ func main() {
 		dpi = float64(fw0) / float64(ww)
 	}
 
-	// stand back far enough to hold the whole level, and look down at it
+	// above everything, looking down at it: this is also where the camera
+	// sits whenever she is somewhere that is not drawn, such as the nest root
 	e := extent(sc.discs)
-	high, back := e*0.9, e*1.7
-	cam := &camera{
-		pos:   vec3{0, high, back},
-		pitch: -float32(math.Atan2(float64(high), float64(back))),
-	}
+	cam := &camera{pos: vec3{0, e * 1.9, e * 0.55}}
+	cam.aimAt(vec3{0, 0, 0})
+	home := *cam
 
 	u := newUI(&cfg, *confPath)
 	u.px = float32(*uiPx * dpi)
@@ -225,6 +242,7 @@ func main() {
 	}
 	r.buildStatic(sc, &cfg)
 
+	warned := false
 	last := glfw.GetTime()
 	for !win.ShouldClose() {
 		now := glfw.GetTime()
@@ -243,8 +261,28 @@ func main() {
 
 		cam.speed = float32(cfg.Speed)
 		cam.sens = float32(cfg.Look)
-		if cfg.Nav && !u.editing() {
-			cam.step(win, dt)
+		switch {
+		case cfg.Nav:
+			// the controls are taken back: she stops driving
+			if !u.editing() {
+				cam.step(win, dt)
+			}
+		case cfg.Pilot && fly != nil:
+			v := fly.snapshot()
+			if eye, target, ok := perchFor(sc, v.place, v.facing, float32(cfg.Lift)); ok {
+				cam.pos = eye
+				cam.aimAt(target)
+			} else {
+				cam.pos, cam.yaw, cam.pitch = home.pos, home.yaw, home.pitch
+				// the two roots disagreeing is the likely cause, and silence
+				// would make it look like she simply is not moving
+				if v.place != "" && v.place != t.root.path && !warned {
+					fmt.Fprintf(os.Stderr,
+						"# she says she is at %s, which is not in the tree mapped from %s\n",
+						v.place, t.root.path)
+					warned = true
+				}
+			}
 		}
 
 		fw, fh := win.GetFramebufferSize() // not the window size, on a retina screen
@@ -278,12 +316,14 @@ func paint(r *renderer, mvp mat4, sc *scene, cam *camera, cfg *config, linePx fl
 	r.drawStatic(mvp, white)
 
 	// a folder points down into itself; ".." points back up at the one above
-	for _, m := range sc.marks {
-		switch m.kind {
-		case markDir:
-			r.triDown(m.at, float32(cfg.Tri), right, up)
-		case markUp:
-			r.triUp(m.at, float32(cfg.Tri), right, up)
+	for _, d := range sc.discs {
+		for _, m := range d.marks {
+			switch m.kind {
+			case markDir:
+				r.triDown(m.at, float32(cfg.Tri), right, up)
+			case markUp:
+				r.triUp(m.at, float32(cfg.Tri), right, up)
+			}
 		}
 	}
 	r.flushLines(mvp, white)
@@ -296,8 +336,10 @@ func paint(r *renderer, mvp mat4, sc *scene, cam *camera, cfg *config, linePx fl
 	// a name rides on top of its own shape, lifted in world Y rather than
 	// screen up, so it holds still while you orbit
 	nameScale := float32(cfg.FileText) / linePx
-	for _, m := range sc.marks {
-		r.label(m.at.add(vec3{0, nameGap(m, cfg), 0}), m.name, right, up, nameScale)
+	for _, d := range sc.discs {
+		for _, m := range d.marks {
+			r.label(m.at.add(vec3{0, nameGap(m, cfg), 0}), m.name, right, up, nameScale)
+		}
 	}
 	r.flushText(mvp, dim)
 }

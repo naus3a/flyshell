@@ -43,13 +43,38 @@ type disc struct {
 	contact vec3    // where the line from the parent lands, and ".." stands
 	inward  float32 // the angle, from this centre, back toward the parent
 	level   int     // how many discs were placed before this one
+	marks   []mark  // what stands on the edge, in her order
+}
+
+// markNamed finds an entry of this folder's ring by the name flyshell uses
+// for it, which is how her attention is turned into a direction to look.
+func (d *disc) markNamed(name string) (mark, bool) {
+	if name == "" {
+		return mark{}, false
+	}
+	for _, m := range d.marks {
+		if m.name == name {
+			return m, true
+		}
+	}
+	return mark{}, false
 }
 
 // scene is the whole drawing, built once and kept until a setting changes.
 type scene struct {
-	discs []*disc
-	marks []mark
-	drops [][2]vec3 // the vertical lines, parent triangle to child triangle
+	discs  []*disc
+	drops  [][2]vec3        // the vertical lines, parent triangle to child triangle
+	byPath map[string]*disc // where she says she is, to where that is drawn
+}
+
+// allMarks is every mark in the scene, for the few callers that want one
+// flat list rather than to walk the discs.
+func (s *scene) allMarks() []mark {
+	var out []mark
+	for _, d := range s.discs {
+		out = append(out, d.marks...)
+	}
+	return out
 }
 
 // look is everything about the arrangement that is a matter of taste.
@@ -197,12 +222,13 @@ func ringMarks(d *disc, lk look) []mark {
 // each other in Y and a chain can be followed down by eye.
 func buildScene(t *tree, c config) *scene {
 	lk := lookOf(c)
-	s := &scene{}
+	s := &scene{byPath: map[string]*disc{}}
 	if t == nil || t.root == nil {
 		return s
 	}
 	for _, d := range arrange(dirsOf(t.root), vec3{0, 0, 0}, lk) {
 		s.discs = append(s.discs, d)
+		s.byPath[d.n.path] = d
 	}
 	// the top level shares one plane; everything below descends from there
 	for _, d := range append([]*disc(nil), s.discs...) {
@@ -213,10 +239,9 @@ func buildScene(t *tree, c config) *scene {
 
 // hang places a disc's ring, then a disc under every subfolder in it.
 func (s *scene) hang(d *disc, lk look) {
-	ms := ringMarks(d, lk)
-	s.marks = append(s.marks, ms...)
+	d.marks = ringMarks(d, lk)
 
-	for _, m := range ms {
+	for _, m := range d.marks {
 		if m.kind != markDir {
 			continue
 		}
@@ -243,6 +268,7 @@ func (s *scene) hang(d *disc, lk look) {
 			level:   level,
 		}
 		s.discs = append(s.discs, child)
+		s.byPath[child.n.path] = child
 		s.drops = append(s.drops, [2]vec3{m.at, contact})
 		s.hang(child, lk)
 	}
@@ -296,4 +322,40 @@ func nameGap(m mark, c *config) float32 {
 		size = c.Tri
 	}
 	return float32(size/2 + c.FileText*0.7)
+}
+
+// ---- the fly at the controls ----
+
+// perchFor works out where the camera belongs when she is driving: standing
+// at the middle of the folder she is in, level with the things on its edge,
+// turned toward whichever of them she is attending to.
+//
+// ok is false when she is somewhere that is not drawn, which in practice
+// means the nest root itself: there is no disc for it, and the camera should
+// stay up above the whole tree looking down.
+func perchFor(s *scene, place, facing string, lift float32) (eye, target vec3, ok bool) {
+	d := s.byPath[place]
+	if d == nil {
+		return eye, target, false
+	}
+	// the centre of the circle, raised to the height of its ring, so that
+	// looking at an entry is exactly level and Y stays up
+	eye = vec3{d.centre.x, d.centre.y + lift, d.centre.z}
+
+	if m, found := d.markNamed(facing); found {
+		return eye, m.at, true
+	}
+	if len(d.marks) > 0 {
+		return eye, d.marks[0].at, true // not pointed at anything yet
+	}
+	// an empty folder has nothing to face: look outward, away from the way back
+	a := float64(d.inward) + math.Pi
+	if d.parent == nil {
+		a = 0
+	}
+	return eye, vec3{
+		eye.x + d.radius*float32(math.Cos(a)),
+		eye.y,
+		eye.z + d.radius*float32(math.Sin(a)),
+	}, true
 }

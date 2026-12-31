@@ -28,6 +28,7 @@ type config struct {
 	Tri       float64 `json:"tri"`
 	FileText  float64 `json:"file_text"`
 	Step      float64 `json:"step"`
+	Pilot     bool    `json:"pilot"`
 }
 
 func defaults() config {
@@ -47,6 +48,7 @@ func defaults() config {
 		Tri:       1.1,
 		FileText:  1.1,
 		Step:      3,
+		Pilot:     true, // she flies it; navigation takes the controls back
 	}
 }
 
@@ -117,6 +119,8 @@ func (c *config) fromFlags(set map[string]any) {
 			switch f.Name {
 			case "area":
 				c.Area = *v
+			case "pilot":
+				c.Pilot = *v
 			case "nav":
 				c.Nav = *v
 			}

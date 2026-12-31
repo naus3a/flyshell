@@ -405,9 +405,11 @@ func (r *renderer) buildStatic(s *scene, c *config) {
 	for _, d := range s.discs {
 		r.ring(d.centre, d.radius)
 	}
-	for _, m := range s.marks {
-		if m.kind == markFile {
-			r.box(m.at, float32(c.Cube))
+	for _, d := range s.discs {
+		for _, m := range d.marks {
+			if m.kind == markFile {
+				r.box(m.at, float32(c.Cube))
+			}
 		}
 	}
 	for _, dp := range s.drops {
