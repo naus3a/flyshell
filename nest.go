@@ -103,6 +103,7 @@ type fly struct {
 	lastT  float64
 	clutch []*pending
 	done   bool
+	hub    *hub              // anything watching the socket
 	smells map[string][]odor // path -> smell, so she doesn't re-read every window
 }
 
@@ -164,9 +165,9 @@ func (f *fly) tickPlace(t float64) {
 	if !f.cfg.tick {
 		return
 	}
-	fmt.Printf("P %.0f %s\n", t, f.here)
+	f.emit("P %.0f %s\n", t, f.here)
 	for _, e := range f.ring {
-		fmt.Printf("C %s\n", e)
+		f.emit("C %s\n", e)
 	}
 }
 
@@ -195,7 +196,7 @@ func (f *fly) tickWindow(t float64, g map[string]int) {
 			side[s] = []string{"-"}
 		}
 	}
-	fmt.Printf("T %.0f %.3f %d %d %d %d %d %s %s %s\n", t, f.ovi,
+	f.emit("T %.0f %.3f %d %d %d %d %d %s %s %s\n", t, f.ovi,
 		g["turnL"], g["turnR"], g["nest"], g["leave"], g["kc"],
 		strings.Join(side["left"], ","), strings.Join(side["right"], ","), f.facing())
 }
@@ -464,7 +465,7 @@ func (f *fly) collect(t float64) {
 			continue
 		case e.waits > f.cfg.gestation:
 			os.Remove(e.tmp)
-			fmt.Printf("%.0f amnesia %s egg %d\n", t, e.place, e.n)
+			f.emit("%.0f amnesia %s egg %d\n", t, e.place, e.n)
 			f.write(t, e, nil)
 			continue
 		}
@@ -563,7 +564,7 @@ func (f *fly) pheromoneAt(dir string) (odor, bool) {
 // travel. Without -lay the egg is only announced.
 func (f *fly) egg(t float64) {
 	f.laid++
-	fmt.Printf("%.0f lay %s %d here %d total\n", t, f.here, eggsAt(f.here)+1, f.laid)
+	f.emit("%.0f lay %s %d here %d total\n", t, f.here, eggsAt(f.here)+1, f.laid)
 	if f.cfg.lay {
 		f.incubate(t)
 	}
@@ -576,12 +577,12 @@ func (f *fly) write(t float64, e *pending, mem []byte) {
 
 	g, err := os.OpenFile(filepath.Join(e.place, eggName), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil { // a place she cannot lay in
-		fmt.Printf("%.0f barren %s %v\n", t, e.place, err)
+		f.emit("%.0f barren %s %v\n", t, e.place, err)
 		return
 	}
 	g.WriteString(b.String())
 	g.Close()
-	fmt.Printf("%.0f egg %s %d of %d synapses, mother %s\n", t, e.place, carries, of, mother)
+	f.emit("%.0f egg %s %d of %d synapses, mother %s\n", t, e.place, carries, of, mother)
 }
 
 // render writes the egg itself: the label, then the fragment.
@@ -636,20 +637,20 @@ func (f *fly) render(e *pending, mem []byte, extra int64, out io.Writer) (carrie
 // live is the loop: smell, read the brain, steer, decide.
 func (f *fly) live() error {
 	if f.cfg.tick {
-		fmt.Printf("R %s\n", f.cfg.root)
+		f.emit("R %s\n", f.cfg.root)
 		ch := []string{strings.TrimPrefix(pheromone, "ORN_")}
 		for _, t := range f.types {
 			ch = append(ch, strings.TrimPrefix(t, "ORN_"))
 		}
 		sort.Strings(ch)
-		fmt.Printf("K %s\n", strings.Join(ch, ","))
+		f.emit("K %s\n", strings.Join(ch, ","))
 	}
 	f.move(f.cfg.root, "")
 	around := fmt.Sprint(len(f.ring))
 	if f.seen > len(f.ring) {
 		around = fmt.Sprintf("%d of %d", len(f.ring), f.seen)
 	}
-	fmt.Printf("0 wake %s %s around\n", f.here, around)
+	f.emit("0 wake %s %s around\n", f.here, around)
 	for w := 0; w < f.cfg.windows && !f.done; w++ {
 		f.sniffAround()
 		g, t, ok := f.window()
@@ -675,7 +676,7 @@ func (f *fly) live() error {
 			}
 			f.heading = ((f.heading+step)%n + n) % n
 			f.turn, f.held = 0, 0
-			fmt.Printf("%.0f turn %s %s\n", t, f.here, f.ring[f.heading])
+			f.emit("%.0f turn %s %s\n", t, f.here, f.ring[f.heading])
 		}
 
 		// the rise to threshold
@@ -687,7 +688,7 @@ func (f *fly) live() error {
 			f.egg(t)
 			f.ovi = -0.2 // the dip while the next egg is readied
 			if f.cfg.eggs > 0 && f.laid >= f.cfg.eggs {
-				fmt.Printf("%.0f spent %s %d eggs\n", t, f.here, f.laid)
+				f.emit("%.0f spent %s %d eggs\n", t, f.here, f.laid)
 				f.done = true
 			}
 		}
@@ -716,30 +717,30 @@ func (f *fly) step(t float64, to string) {
 		if f.here == f.cfg.root || !f.inside(p) {
 			return
 		}
-		fmt.Printf("%.0f back %s\n", t, p)
+		f.emit("%.0f back %s\n", t, p)
 		f.move(p, filepath.Base(f.here))
 		return
 	}
 	st, err := os.Lstat(p)
 	switch {
 	case err != nil:
-		fmt.Printf("%.0f bitter %s %v\n", t, p, err)
+		f.emit("%.0f bitter %s %v\n", t, p, err)
 		f.say("stim bitter 100") // it hurts, even if this brain barely feels it
 	case st.IsDir():
 		if !f.inside(p) { // the edge of her world, and it is checked, not assumed
-			fmt.Printf("%.0f edge %s\n", t, p)
+			f.emit("%.0f edge %s\n", t, p)
 			return
 		}
 		if _, err := os.ReadDir(p); err != nil {
-			fmt.Printf("%.0f bitter %s shut\n", t, p)
+			f.emit("%.0f bitter %s shut\n", t, p)
 			return
 		}
-		fmt.Printf("%.0f walk %s\n", t, p)
+		f.emit("%.0f walk %s\n", t, p)
 		f.move(p, "")
 	default:
 		// a file is not somewhere to stand. She tastes it and turns away,
 		// otherwise she would face it and taste it again forever.
-		fmt.Printf("%.0f taste %s %d\n", t, p, len(f.smell(p)))
+		f.emit("%.0f taste %s %d\n", t, p, len(f.smell(p)))
 		if n := len(f.ring); n > 0 {
 			f.heading = (f.heading + 1) % n
 		}

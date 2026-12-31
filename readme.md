@@ -13,8 +13,8 @@ flybrain is looked up in flyshell's own folder, then in `../flybrain/flybrain`, 
     ./flyshell -smell some.txt                 # its smell, as `stim` lines
     ./kctest.sh a.txt a-edited.txt other.bin  # do similar files feel similar to the fly?
     ./cond.sh bad.txt ok.txt                  # can it learn to dislike one of them?
-    ./mksandbox.sh sandbox                     # a small tree to develop against
-    ./flyshell -nest ./sandbox -lay -log      # let her live there and lay eggs
+    ./mksandbox.sh                             # a small tree to develop against
+    ./flyshell -nest ./_sandbox -lay -log     # let her live there and lay eggs
     go build -o flyeye ./flyeye                # the display
     ./flyshell -nest ./sandbox -tick | ./flyeye
 
@@ -145,7 +145,7 @@ A tour of a small tree: 18 walks, 18 returns, 27 files tasted, 5 eggs in 5 diffe
 
 ## Her world is a real one
 
-`./mksandbox.sh sandbox` builds a small tree to develop against: around 27 directories and 90 files cut to 64K each, under 2 MB, copied from whatever your system has. It is shaped to exercise her rather than to be a world — rings of three to nine so the pattern columns stay readable, varied filenames because a directory smells of its entry names, near-identical twins so a revisit rhymes, already-compressed files that taste of nothing, a `locked/` she cannot read, an `empty/`, four levels of depth, and a symlink to `/etc` she must ignore. It works on macOS and Linux: each kind of material has several candidate sources and it takes the first that exists.
+`./mksandbox.sh` builds a small tree to develop against: around 27 directories and 90 files cut to 64K each, under 2 MB, copied from whatever your system has. It is shaped to exercise her rather than to be a world — rings of three to nine so the pattern columns stay readable, varied filenames because a directory smells of its entry names, near-identical twins so a revisit rhymes, already-compressed files that taste of nothing, a `locked/` she cannot read, an `empty/`, four levels of depth, and a symlink to `/etc` she must ignore. It is called `_sandbox` because the Go tooling skips directories starting with an underscore, and otherwise `go mod tidy` walks into `locked/` and stops. It works on macOS and Linux: each kind of material has several candidate sources and it takes the first that exists.
 
 For the piece itself, point `-nest` at a real tree. A directory of copied sample files is a terrarium: the piece is a fly in a working system, so give her logs that are being written, documentation, an archive, a library.
 
@@ -160,6 +160,25 @@ For an exhibition, give her **her own unprivileged user** instead, with no group
     0 wake /usr/bin 16 of 908 around
 
 `-sight 0` gives her all of it.
+
+## Letting things watch her
+
+    flyshell -nest /srv/world -listen /tmp/fly.sock
+
+The tick stream still goes to stdout, so `| tee`, `| grep` and a pipe into
+anything keep working. `-listen` also publishes it on a Unix socket, which buys
+three things a pipe cannot:
+
+- **A renderer can come and go.** Closing flyeye forty times an hour costs her
+  nothing. Down a pipe, her stdout closes and she dies with it, taking a warm
+  brain and an unsaved memory with her.
+- **A client arriving late is told where she is.** It gets the root, the
+  channel order and her current place with its ring before anything else, so it
+  draws her immediately instead of waiting for her to move.
+- **Several things can watch at once** — a renderer, a plotter, a synth.
+
+A client that stops reading is dropped rather than waited for: nothing watching
+her is allowed to stall her. `-listen` implies `-tick`.
 
 ## Watching her: flyeye
 

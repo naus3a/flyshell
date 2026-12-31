@@ -1,7 +1,12 @@
 #!/bin/sh
 # Build a small tree for her to live in while you work on her.
 #
-#   ./mksandbox.sh sandbox
+#   ./mksandbox.sh
+#
+# The name starts with an underscore on purpose. The Go tooling skips
+# directories beginning with _ or . , and without that `go mod tidy` and
+# `go build ./...` walk into the locked/ directory this makes on purpose and
+# stop with a permission error.
 #
 # Not a world for the finished piece — that belongs in a real tree. This one is
 # shaped to exercise her: enough directories for the minimap to show structure,
@@ -14,7 +19,7 @@
 # Linux: each kind of material has several candidate sources and it takes the
 # first that exists, then says what it found.
 set -eu
-root=${1:-sandbox}
+root=${1:-_sandbox}
 [ -e "$root" ] && { echo "$root already exists; remove it or name another" >&2; exit 1; }
 
 say() { printf '  %-22s %s\n' "$1" "$2"; }
@@ -132,8 +137,14 @@ mkdir -p "$root/empty"
 mkdir -p "$root/locked"
 cp "$(find "$root" -type f | head -1)" "$root/locked/" 2>/dev/null || true
 chmod 000 "$root/locked"
-ln -s /etc "$root/OUTSIDE" # she must ignore this; symlinks never enter her ring
-say shape "deep/, empty/, locked/ (chmod 000), OUTSIDE -> /etc"
+# a symlink that resolves outside the tree, so confinement is actually exercised.
+# it points at a disposable sibling, never at real system files: her own filter
+# holds, but find -L, grep -R and editor indexers would happily follow it.
+outside="${root}_outside"
+mkdir -p "$outside"
+printf 'if she reads this, confinement failed.\n' > "$outside/trespass.txt"
+ln -s "$(cd "$outside" && pwd)" "$root/OUTSIDE"
+say shape "deep/, empty/, locked/ (chmod 000), OUTSIDE -> ${outside##*/}/"
 
 dirs=$(find "$root" -type d | wc -l | tr -d ' ')
 files=$(find "$root" -type f 2>/dev/null | wc -l | tr -d ' ')
@@ -142,6 +153,13 @@ echo "$dirs directories, $files files, $(du -sh "$root" 2>/dev/null | cut -f1)"
 echo
 echo "next:"
 echo "  ./flyshell -average $root > average.txt"
-echo "  ./flyshell -nest $root -tick | ./flyeye"
+echo "  ./flyshell -nest $root -listen /tmp/fly.sock"
+echo "  ./flyeye/flyeye -connect /tmp/fly.sock"
 echo
 echo "remove it with: chmod 755 $root/locked && rm -rf $root"
+case $root in
+_* | .*) ;;
+*) echo
+	echo "note: $root does not start with _ or . , so the Go tooling will walk"
+	echo "      into $root/locked and stop with a permission error. Rename it." ;;
+esac

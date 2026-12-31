@@ -1,0 +1,157 @@
+package main
+
+// Reading what flyshell says.
+//
+// The tick stream is the text one documented at the top of flyshell's nest.go:
+//
+//	R <root>
+//	K <ch>,<ch>,...
+//	P <t_ms> <path>      a new place, then one C line per entry
+//	C <entry>
+//	T <t_ms> <rise> <turnL> <turnR> <nest> <leave> <kc> <chL> <chR> <facing>
+//	<t_ms> <verb> <path> ...
+//
+// It arrives either on standard input, so `flyshell -nest ... -tick | flyeye`
+// works, or from the socket flyshell opens with -listen, which is the one to
+// use while working: she keeps living in her own terminal and her brain stays
+// warm however many times this gets restarted. Down a pipe, closing this
+// window closes her stdout and kills her.
+
+import (
+	"bufio"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// view is what the renderer sees: a copy with no lock in it, so paint() can
+// never block the reader.
+type view struct {
+	root    string
+	place   string
+	ring    []string
+	facing  string
+	rise    float64
+	brainMs float64
+	ticks   int
+	verb    string
+	alive   bool
+}
+
+type state struct {
+	mu sync.Mutex
+
+	root    string
+	place   string
+	ring    []string
+	facing  string
+	rise    float64
+	brainMs float64
+	ticks   int
+	verb    string
+	eggs    map[string]int
+	alive   bool // still receiving
+}
+
+func newState() *state {
+	return &state{eggs: map[string]int{}, alive: true}
+}
+
+// snapshot copies what the renderer needs, so the draw never holds the lock.
+func (s *state) snapshot() view {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return view{root: s.root, place: s.place, facing: s.facing, rise: s.rise,
+		brainMs: s.brainMs, ticks: s.ticks, verb: s.verb, alive: s.alive,
+		ring: append([]string(nil), s.ring...)}
+}
+
+// read consumes the stream until it ends.
+func (s *state) read(r io.Reader) {
+	in := bufio.NewScanner(r)
+	in.Buffer(make([]byte, 1<<20), 1<<20)
+
+	for in.Scan() {
+		f := strings.Fields(in.Text())
+		if len(f) == 0 {
+			continue
+		}
+		s.mu.Lock()
+		switch f[0] {
+		case "R":
+			if len(f) > 1 {
+				s.root = strings.Join(f[1:], " ")
+			}
+		case "K":
+			// the channel order; the first pass does not draw smells yet
+		case "P":
+			if len(f) > 2 {
+				s.place = strings.Join(f[2:], " ")
+				s.ring = s.ring[:0]
+			}
+		case "C":
+			if len(f) > 1 {
+				s.ring = append(s.ring, strings.Join(f[1:], " "))
+			}
+		case "T":
+			if len(f) >= 11 {
+				s.brainMs, _ = strconv.ParseFloat(f[1], 64)
+				s.rise, _ = strconv.ParseFloat(f[2], 64)
+				s.facing = strings.Join(f[10:], " ")
+				s.ticks++
+			}
+		default:
+			if len(f) > 2 {
+				s.verb = f[1]
+				if f[1] == "lay" {
+					s.eggs[f[2]]++
+				}
+			}
+		}
+		s.alive = true
+		s.mu.Unlock()
+	}
+
+	s.mu.Lock()
+	s.alive = false
+	s.mu.Unlock()
+}
+
+// follow keeps a socket attached. It waits for the fly to appear, reads until
+// she goes away, and waits again — so this can be started before her, and
+// survives her being restarted.
+func (s *state) follow(path string) {
+	for {
+		c, err := net.Dial("unix", path)
+		if err == nil {
+			s.read(c)
+			c.Close()
+		}
+		s.mu.Lock()
+		s.alive = false
+		s.mu.Unlock()
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+// start begins listening, whichever way was asked for.
+func (s *state) start(socket string) error {
+	if socket != "" {
+		go s.follow(socket)
+		return nil
+	}
+	st, err := os.Stdin.Stat()
+	if err == nil && st.Mode()&os.ModeCharDevice != 0 {
+		return fmt.Errorf("nothing to watch; either\n" +
+			"  flyshell -nest <dir> -listen /tmp/fly.sock   then   flyeye -connect /tmp/fly.sock\n" +
+			"or pipe her straight in\n" +
+			"  flyshell -nest <dir> -tick | flyeye")
+	}
+	go s.read(os.Stdin)
+	return nil
+}

@@ -1,525 +1,303 @@
-// flyeye draws the tick stream flyshell prints: a tracker pattern for the
-// present and a minimap for everything she has done.
+// flyeye draws the tree flyshell lives in, in OpenGL.
 //
-//	flyshell -nest ./sandbox -tick | flyeye
+//	flyeye -nest ./_sandbox
+//	flyeye -nest ./_sandbox -windowed
 //
-// The pattern ticks once per 50 ms brain window. Its columns are whatever lies
-// around her in the place she is standing, so they hold still while she is
-// there and are replaced when she walks, the way a tracker starts a new
-// pattern. The minimap is the whole tree at one character per directory, dark
-// where she has never been, and it only ever accumulates.
+// Folders are unfilled circles lying flat on the XZ plane, sized by how much
+// they hold and named at their centre. No fly yet.
+//
+// d opens the debug panel, where navigation is switched on and everything
+// tunable can be typed into and saved. Escape backs out; Escape or Q with
+// nothing open closes the window.
 package main
 
 import (
-	"bufio"
 	"flag"
 	"fmt"
-	"io/fs"
+	"math"
 	"os"
-	"os/exec"
-	"os/signal"
-	"path/filepath"
-	"sort"
-	"strconv"
-	"strings"
-	"syscall"
-	"time"
+	"runtime"
+
+	"github.com/go-gl/gl/v3.3-core/gl"
+	"github.com/go-gl/glfw/v3.3/glfw"
 )
 
-const (
-	unknown = iota // never mentioned
-	seen           // she has stood next to it
-	visited        // she has stood in it
-	nested         // eggs
-	clutch         // several eggs
-)
-
-var glyph = []rune{'·', ':', '○', '●', '◉'}
-
-const (
-	dim   = "\033[90m"
-	pale  = "\033[37m"
-	note  = "\033[36m"
-	hot   = "\033[33m"
-	flash = "\033[1;7m"
-	off   = "\033[0m"
-)
-
-type eye struct {
-	w, h, mapH int
-	plain      bool
-
-	root    string
-	dirs    []string       // every directory, depth first
-	at      map[string]int // directory -> index
-	state   []int
-	hereIdx int
-
-	place  string
-	ring   []string
-	facing string
-	eggs   map[string]int
-
-	chans      []string
-	chIdx      map[string]int
-	levL, levR []int
-
-	pattern     int
-	lastPattern string
-	row         int
-	verb        string
-	started     time.Time
-	brainMs     float64
+func init() {
+	// GLFW must be driven from the thread it was initialised on
+	runtime.LockOSThread()
 }
 
-// walk lays the tree out depth first, so a subtree is a run of neighbouring
-// cells and a clutch shows up as a patch rather than as scattered dots.
-func (e *eye) walk(root string) {
-	e.root, e.at = root, map[string]int{}
-	e.dirs = nil
-	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if !d.IsDir() {
-			return nil
-		}
-		if len(e.dirs) > 20000 {
-			return filepath.SkipAll
-		}
-		e.at[p] = len(e.dirs)
-		e.dirs = append(e.dirs, p)
-		return nil
-	})
-	e.state = make([]int, len(e.dirs))
-	e.hereIdx = -1
-}
-
-func (e *eye) mark(path string, s int) {
-	if i, ok := e.at[path]; ok && s > e.state[i] {
-		e.state[i] = s
-	}
-}
-
-// cells folds the directories into the width of the box, keeping the strongest
-// state in each cell so one egg in a crowded tree is never invisible.
-func (e *eye) cells(n int) ([]int, int) {
-	out := make([]int, n)
-	here := -1
-	if len(e.dirs) == 0 {
-		return out, here
-	}
-	// a tree that fits keeps one cell each and stays a compact block; only a
-	// tree bigger than the box gets folded, strongest state per cell
-	fold := func(i int) int {
-		if len(e.dirs) <= n {
-			return i
-		}
-		return i * n / len(e.dirs)
-	}
-	for i, s := range e.state {
-		if c := fold(i); s > out[c] {
-			out[c] = s
-		}
-	}
-	if e.hereIdx >= 0 {
-		here = fold(e.hereIdx)
-	}
-	return out, here
-}
-
-// setChannels fixes the order of the spectrum once, so a place always lights
-// the same cells and a revisit rhymes with its own earlier rows.
-func (e *eye) setChannels(list string) {
-	e.chans = strings.Split(list, ",")
-	e.chIdx = map[string]int{}
-	for i, c := range e.chans {
-		e.chIdx[c] = i
-	}
-	e.levL = make([]int, len(e.chans))
-	e.levR = make([]int, len(e.chans))
-}
-
-func (e *eye) levels(list string, into []int) {
-	for i := range into {
-		into[i] = 0
-	}
-	if list == "-" {
-		return
-	}
-	for _, kv := range strings.Split(list, ",") {
-		name, hz, ok := strings.Cut(kv, "=")
-		if !ok {
-			continue
-		}
-		if i, known := e.chIdx[name]; known {
-			into[i], _ = strconv.Atoi(hz)
-		}
-	}
-}
-
-// shade is a channel's rate as one character. A smell is eight channels at
-// once, so the strip shows the chord the top note hides.
-func shade(hz int) (rune, string) {
-	switch {
-	case hz <= 0:
-		return '·', dim
-	case hz < 34:
-		return '░', note
-	case hz < 67:
-		return '▒', note
-	case hz < 90:
-		return '▓', note
-	}
-	return '█', hot
-}
-
-func (e *eye) strip(b *strings.Builder, row int, tag string, lev []int) {
-	fmt.Fprintf(b, "\033[%d;1H%s%s%s", row, dim, tag, off)
-	for _, hz := range lev {
-		g, c := shade(hz)
-		fmt.Fprintf(b, "%s%c%s", c, g, off)
-	}
-	b.WriteString("\033[K")
-}
-
-func (e *eye) drawMap() {
-	if e.plain {
-		return
-	}
-	in := e.w - 2
-	rows := e.mapH - 2
-	if in < 4 || rows < 1 {
-		return
-	}
-	cs, here := e.cells(in * rows)
-	var b strings.Builder
-	b.WriteString("\033[s") // the pattern below must not move
-	name := e.root
-	if len(name) > e.w-28 && e.w > 34 {
-		name = "…" + name[len(name)-(e.w-29):]
-	}
-	head := fmt.Sprintf("┌─ %s ", name)
-	tail := fmt.Sprintf(" %s · %.0fs fly · %.2fx ─┐", e.clock(), e.brainMs/1000, e.speed())
-	fill := e.w - len([]rune(head)) - len([]rune(tail))
-	if fill < 0 {
-		fill = 0
-	}
-	fmt.Fprintf(&b, "\033[1;1H%s%s%s%s%s", dim, head, strings.Repeat("─", fill), tail, off)
-	for r := 0; r < rows; r++ {
-		fmt.Fprintf(&b, "\033[%d;1H%s│%s", r+2, dim, off)
-		for c := 0; c < in; c++ {
-			i := r*in + c
-			g := glyph[cs[i]]
-			switch {
-			case i == here:
-				fmt.Fprintf(&b, "%s%c%s", flash, g, off)
-			case cs[i] == unknown:
-				fmt.Fprintf(&b, "%s%c%s", dim, g, off)
-			case cs[i] >= nested:
-				fmt.Fprintf(&b, "%s%c%s", hot, g, off)
-			default:
-				fmt.Fprintf(&b, "%s%c%s", pale, g, off)
-			}
-		}
-		fmt.Fprintf(&b, "%s│%s", dim, off)
-	}
-	fmt.Fprintf(&b, "\033[%d;1H%s└%s┘%s", e.mapH, dim, strings.Repeat("─", in), off)
-	if len(e.chans) > 0 {
-		e.strip(&b, e.mapH+1, " L ", e.levL)
-		e.strip(&b, e.mapH+2, " R ", e.levR)
-	}
-	b.WriteString("\033[u")
-	os.Stdout.WriteString(b.String())
-}
-
-func (e *eye) clock() string {
-	d := time.Since(e.started)
-	return fmt.Sprintf("%d:%02d:%02d", int(d.Hours()), int(d.Minutes())%60, int(d.Seconds())%60)
-}
-
-func (e *eye) speed() float64 {
-	if s := time.Since(e.started).Seconds(); s > 0 {
-		return e.brainMs / 1000 / s
-	}
-	return 0
-}
-
-// line prints into the scrolling region under the map.
-func (e *eye) line(s string) {
-	if e.plain {
-		fmt.Println(s)
-		return
-	}
-	fmt.Printf("\033[%d;1H%s\033[K\r\n", e.h, s)
-}
-
-// colw divides the width between her surroundings and the readouts.
-func (e *eye) colw() (int, int) {
-	spare := e.w - 4 - 6 - 7 - 5 - 5 - 9 // counter, rise, note, brain, turn, verb
-	n := len(e.ring)
-	if n == 0 {
-		return 0, 0
-	}
-	cw := spare / n
-	if cw > 11 {
-		cw = 11
-	}
-	if cw < 4 {
-		cw = 4
-		if n = spare / cw; n < 1 {
-			n = 1
-		}
-	}
-	return cw, n
-}
-
-func (e *eye) header() {
-	e.pattern++
-	e.row = 0 // rows count within a pattern, so two visits can be compared
-	cw, n := e.colw()
-	name := strings.TrimPrefix(strings.TrimPrefix(e.place, e.root), "/")
-	if name == "" {
-		name = filepath.Base(e.root)
-	}
-	head := fmt.Sprintf("── %s ", name)
-	tail := fmt.Sprintf(" pat %02x ──", e.pattern)
-	fill := e.w - len([]rune(head)) - len([]rune(tail))
-	if fill < 0 {
-		fill = 0
-	}
-	e.line(dim + head + strings.Repeat("─", fill) + tail + off)
-	var b strings.Builder
-	b.WriteString(dim + "    ")
-	for i, s := range e.ring {
-		if i >= n {
-			break
-		}
-		b.WriteString(fmt.Sprintf("%-*.*s", cw, cw-1, s))
-	}
-	b.WriteString(" rise  smell  brain turn" + off)
-	e.line(b.String())
-}
-
-func bar(x float64) string {
-	const n = 4
-	if x < 0 {
-		return dim + "────" + off
-	}
-	eighths := int(x * n * 8)
-	var b strings.Builder
-	c := note
-	if x >= 1 {
-		c = flash
-	} else if x > 0.7 {
-		c = hot
-	}
-	b.WriteString(c)
-	for i := 0; i < n; i++ {
-		switch k := eighths - i*8; {
-		case k >= 8:
-			b.WriteRune('█')
-		case k <= 0:
-			b.WriteRune('░')
-		default:
-			b.WriteRune([]rune(" ▁▂▃▄▅▆▇")[k])
-		}
-	}
-	b.WriteString(off)
-	return b.String()
-}
-
-// meter is the whole brain's Kenyon cell chatter, the one thing on screen that
-// moves every window whatever she is doing.
-func meter(kc int) string {
-	const n = 3
-	x := float64(kc) / 300
-	if x > 1 {
-		x = 1
-	}
-	var b strings.Builder
-	b.WriteString(dim)
-	for i := 0; i < n; i++ {
-		switch k := int(x*n*8) - i*8; {
-		case k >= 8:
-			b.WriteRune('▰')
-		case k <= 0:
-			b.WriteRune('▱')
-		default:
-			b.WriteRune('▰')
-		}
-	}
-	b.WriteString(off)
-	return b.String()
-}
-
-func top(list string) string {
-	if list == "-" || list == "" {
-		return "─"
-	}
-	first, _, _ := strings.Cut(list, ",")
-	name, _, _ := strings.Cut(first, "=")
-	return name
-}
-
-func (e *eye) tick(f []string) {
-	if len(f) < 11 { // T t rise turnL turnR nest leave kc chL chR facing
-		return
-	}
-	e.brainMs, _ = strconv.ParseFloat(f[1], 64)
-	e.levels(f[8], e.levL)
-	e.levels(f[9], e.levR)
-	rise, _ := strconv.ParseFloat(f[2], 64)
-	e.facing = strings.Join(f[10:], " ")
-	cw, n := e.colw()
-
-	var b strings.Builder
-	num := fmt.Sprintf("%03x ", e.row)
-	if e.row%20 == 0 { // one second of her time
-		b.WriteString(pale + num + off)
-	} else {
-		b.WriteString(dim + num + off)
-	}
-	for i, s := range e.ring {
-		if i >= n {
-			break
-		}
-		g, c := "·", dim
-		if s == e.facing {
-			g, c = "█", note
-		} else if e.eggs[filepath.Join(e.place, s)] > 0 {
-			g, c = "●", hot
-		}
-		b.WriteString(c + fmt.Sprintf("%-*s", cw, g) + off)
-	}
-	kc, _ := strconv.Atoi(f[7])
-	tl, _ := strconv.Atoi(f[3])
-	tr, _ := strconv.Atoi(f[4])
-	turn := ""
-	switch d := tl - tr; {
-	case d > 0:
-		turn = fmt.Sprintf("%s◂%-3d%s", note, d, off)
-	case d < 0:
-		turn = fmt.Sprintf("%s▸%-3d%s", note, -d, off)
-	default:
-		turn = dim + " ·  " + off
-	}
-	fmt.Fprintf(&b, " %s %s%-6.6s%s %s %s", bar(rise), note, top(f[8]), off, meter(kc), turn)
-	if e.verb != "" {
-		fmt.Fprintf(&b, " %s%s%s", pale, e.verb, off)
-		e.verb = ""
-	}
-	e.line(b.String())
-	e.row++
-	e.drawMap()
-}
-
-func (e *eye) event(f []string) {
-	if len(f) < 3 {
-		return
-	}
-	verb, path := f[1], f[2]
-	switch verb {
-	case "lay":
-		e.eggs[e.place]++
-		s := nested
-		if e.eggs[e.place] > 2 {
-			s = clutch
-		}
-		e.mark(e.place, s)
-		e.line(flash + fmt.Sprintf(" ♦ egg %d in %s ", e.eggs[e.place], e.place) + off)
-		e.drawMap()
-	case "taste":
-		e.verb = "taste " + filepath.Base(path)
-	case "bitter", "barren":
-		e.verb = verb + " " + filepath.Base(path)
-	default:
-		e.verb = verb
-	}
-}
-
-func size() (int, int) {
-	out, err := exec.Command("stty", "size").Output()
-	if err == nil {
-		var r, c int
-		if _, err := fmt.Sscan(string(out), &r, &c); err == nil && r > 8 && c > 30 {
-			return c, r
-		}
-	}
-	return 80, 24
+func die(err error) {
+	fmt.Fprintln(os.Stderr, "flyeye:", err)
+	os.Exit(1)
 }
 
 func main() {
-	mapH := flag.Int("map", 8, "lines for the minimap, including its border")
-	plain := flag.Bool("plain", false, "no screen, just the lines (also used when piped)")
+	windowed := flag.Bool("windowed", false, "a window instead of the whole screen")
+	width := flag.Int("w", 1280, "window width, with -windowed")
+	height := flag.Int("h", 720, "window height, with -windowed")
+	nest := flag.String("nest", "", "the tree she lives in: mapped on start")
+	maxNodes := flag.Int("max-nodes", 500000, "stop mapping after this many entries")
+	confPath := flag.String("config", "config.json", "settings, written by the debug panel")
+	fontName := flag.String("font", "mono", "mono or regular, both built in, or the path of a TTF or OTF")
+	uiPx := flag.Float64("ui", 13, "debug panel type size, in points")
+
+	// these mirror the settings, and only override the file when actually given
+	d := defaults()
+	nav := flag.Bool("nav", d.Nav, "start with navigation on")
+	speed := flag.Float64("speed", d.Speed, "camera units per second on the arrow keys")
+	sens := flag.Float64("look", d.Look, "camera radians per pixel of mouse")
+	fov := flag.Float64("fov", d.Fov, "vertical field of view, in degrees")
+	textH := flag.Float64("text", d.Text, "world height of a line of type")
+	minR := flag.Float64("min-radius", d.MinRadius, "radius of a folder holding nothing")
+	perElem := flag.Float64("per-elem", d.PerElem, "radius added per thing a folder holds")
+	pad := flag.Float64("pad", d.Pad, "room around the largest circle, as a fraction of it")
+	jitter := flag.Float64("jitter", d.Jitter, "how far a folder may wander off its cell, 0 to 1")
+	byArea := flag.Bool("area", d.Area, "count sets the area instead of the radius")
+	lift := flag.Float64("lift", d.Lift, "how far above the circle its contents sit")
+	cube := flag.Float64("cube", d.Cube, "side of the cube standing for a file")
+	tri := flag.Float64("tri", d.Tri, "size of the triangle standing for a subfolder")
+	fileText := flag.Float64("file-text", d.FileText, "world height of a filename")
+	step := flag.Float64("step", d.Step, "how far each folder drops below the one before it")
 	flag.Parse()
 
-	e := &eye{mapH: *mapH, eggs: map[string]int{}, started: time.Now(), hereIdx: -1}
-	st, _ := os.Stdout.Stat()
-	e.plain = *plain || st.Mode()&os.ModeCharDevice == 0
-	e.w, e.h = size()
-	if e.mapH > e.h-8 {
-		e.mapH = e.h - 8
+	cfg, found, err := loadConfig(*confPath)
+	if err != nil {
+		die(err)
 	}
-	if !e.plain {
-		fmt.Printf("\033[?1049h\033[?25l\033[2J\033[%d;%dr\033[%d;1H", e.mapH+3, e.h, e.h)
-		restore := func() { fmt.Printf("\033[r\033[?25h\033[?1049l") }
-		defer restore()
-		sig := make(chan os.Signal, 1)
-		signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
-		go func() { <-sig; restore(); os.Exit(0) }()
+	cfg.fromFlags(map[string]any{
+		"nav": nav, "speed": speed, "look": sens, "fov": fov, "text": textH,
+		"min-radius": minR, "per-elem": perElem, "pad": pad, "jitter": jitter,
+		"area": byArea, "lift": lift, "cube": cube, "tri": tri,
+		"file-text": fileText, "step": step,
+	})
+	if found {
+		fmt.Fprintf(os.Stderr, "# settings from %s\n", *confPath)
 	}
 
-	in := bufio.NewScanner(os.Stdin)
-	in.Buffer(make([]byte, 1<<20), 1<<20)
-	for in.Scan() {
-		f := strings.Fields(in.Text())
-		if len(f) == 0 {
-			continue
+	// the tree is mapped before the window opens: if the nest is wrong, that
+	// should be said plainly rather than behind a black screen
+	if *nest == "" {
+		die(fmt.Errorf("-nest is required: there is nothing to draw without a tree"))
+	}
+	t, err := walk(*nest, *maxNodes)
+	if err != nil {
+		die(err)
+	}
+	fmt.Fprintf(os.Stderr, "# %s: %d entries, %d dirs, %d files, %d deep\n",
+		t.root.path, t.nodes, t.dirs, t.files, t.deepest)
+	if t.clipped {
+		fmt.Fprintf(os.Stderr, "# stopped at -max-nodes %d: the picture is partial\n", *maxNodes)
+	}
+
+	sc := buildScene(t, cfg)
+	fmt.Fprintf(os.Stderr, "# %d folders, %d things on their edges, %d levels deep\n",
+		len(sc.discs), len(sc.marks), t.deepest)
+
+	if err := glfw.Init(); err != nil {
+		die(err)
+	}
+	defer glfw.Terminate()
+
+	glfw.WindowHint(glfw.ContextVersionMajor, 3)
+	glfw.WindowHint(glfw.ContextVersionMinor, 3)
+	glfw.WindowHint(glfw.OpenGLProfile, glfw.OpenGLCoreProfile)
+	glfw.WindowHint(glfw.OpenGLForwardCompatible, glfw.True) // required on macOS
+	glfw.WindowHint(glfw.Samples, 0)                         // nothing here wants smoothing
+
+	var win *glfw.Window
+	if *windowed {
+		win, err = glfw.CreateWindow(*width, *height, "flyeye", nil, nil)
+	} else {
+		mon := glfw.GetPrimaryMonitor()
+		mode := mon.GetVideoMode()
+		glfw.WindowHint(glfw.RedBits, mode.RedBits)
+		glfw.WindowHint(glfw.GreenBits, mode.GreenBits)
+		glfw.WindowHint(glfw.BlueBits, mode.BlueBits)
+		glfw.WindowHint(glfw.RefreshRate, mode.RefreshRate)
+		win, err = glfw.CreateWindow(mode.Width, mode.Height, "flyeye", mon, nil)
+	}
+	if err != nil {
+		die(fmt.Errorf("no OpenGL 3.3 window: %w", err))
+	}
+	win.MakeContextCurrent()
+	glfw.SwapInterval(1)
+
+	// on a retina screen the framebuffer is larger than the window: the atlas
+	// is rasterised at real pixels, and the panel is laid out in them, so the
+	// cursor has to be scaled to match or nothing would be clickable
+	ww, _ := win.GetSize()
+	fw0, _ := win.GetFramebufferSize()
+	dpi := 1.0
+	if ww > 0 {
+		dpi = float64(fw0) / float64(ww)
+	}
+
+	// stand back far enough to hold the whole level, and look down at it
+	e := extent(sc.discs)
+	high, back := e*0.9, e*1.7
+	cam := &camera{
+		pos:   vec3{0, high, back},
+		pitch: -float32(math.Atan2(float64(high), float64(back))),
+	}
+
+	u := newUI(&cfg, *confPath)
+	u.px = float32(*uiPx * dpi)
+
+	// the pointer is only taken while flying, so the panel can be clicked
+	setCursor := func() {
+		if cfg.Nav && !u.open {
+			win.SetInputMode(glfw.CursorMode, glfw.CursorDisabled)
+		} else {
+			win.SetInputMode(glfw.CursorMode, glfw.CursorNormal)
 		}
-		switch f[0] {
-		case "R":
-			if len(f) > 1 {
-				e.walk(strings.Join(f[1:], " "))
-				e.drawMap()
+		cam.haveLast = false // never jump on the first movement after a change
+	}
+	setCursor()
+
+	win.SetCursorPosCallback(func(_ *glfw.Window, x, y float64) {
+		u.mx, u.my = x*dpi, y*dpi
+		if cfg.Nav && !u.open {
+			cam.look(x, y)
+		}
+	})
+
+	win.SetMouseButtonCallback(func(_ *glfw.Window, b glfw.MouseButton, action glfw.Action, _ glfw.ModifierKey) {
+		if b == glfw.MouseButtonLeft && action == glfw.Press {
+			u.click()
+		}
+	})
+
+	win.SetCharCallback(func(_ *glfw.Window, c rune) {
+		if u.editing() {
+			u.typed(c)
+			return
+		}
+		if c == 'd' || c == 'D' {
+			u.open = !u.open
+			u.cancel()
+			setCursor()
+		}
+	})
+
+	win.SetKeyCallback(func(w *glfw.Window, k glfw.Key, _ int, action glfw.Action, _ glfw.ModifierKey) {
+		if action != glfw.Press && action != glfw.Repeat {
+			return
+		}
+		if u.editing() {
+			switch k {
+			case glfw.KeyBackspace:
+				u.backspace()
+			case glfw.KeyEnter, glfw.KeyKPEnter:
+				u.commit()
+			case glfw.KeyTab:
+				u.next()
+			case glfw.KeyEscape:
+				u.cancel()
 			}
-		case "K":
-			if len(f) > 1 {
-				e.setChannels(f[1])
-				e.drawMap()
+			return
+		}
+		switch k {
+		case glfw.KeyEscape:
+			if u.open { // back out of the panel before leaving altogether
+				u.open = false
+				setCursor()
+				return
 			}
-		case "P":
-			if len(f) > 2 {
-				e.place = strings.Join(f[2:], " ")
-				e.ring = nil
-				e.mark(e.place, visited)
-				e.hereIdx = e.at[e.place]
-				if _, ok := e.at[e.place]; !ok {
-					e.hereIdx = -1
-				}
-			}
-		case "C":
-			if len(f) > 1 {
-				s := strings.Join(f[1:], " ")
-				e.ring = append(e.ring, s)
-				if s != ".." {
-					e.mark(filepath.Join(e.place, s), seen)
-				}
-				if len(e.ring) == 1 {
-					sort.SliceStable(e.ring, func(i, j int) bool { return false })
-				}
-			}
-		case "T":
-			if e.row == 0 || len(e.ring) > 0 && e.lastPattern != e.place {
-				e.lastPattern = e.place
-				e.header()
-			}
-			e.tick(f)
-		default:
-			e.event(f)
+			w.SetShouldClose(true)
+		case glfw.KeyQ:
+			w.SetShouldClose(true)
+		}
+	})
+
+	if err := gl.Init(); err != nil {
+		die(err)
+	}
+	fmt.Fprintf(os.Stderr, "# %s\n", gl.GoStr(gl.GetString(gl.VERSION)))
+
+	face, err := newTypeface(*fontName, 32*dpi) // rasterised large, scaled down in use
+	if err != nil {
+		die(err)
+	}
+	r, err := newRenderer(face)
+	if err != nil {
+		die(err)
+	}
+	r.buildStatic(sc, &cfg)
+
+	last := glfw.GetTime()
+	for !win.ShouldClose() {
+		now := glfw.GetTime()
+		dt := now - last
+		last = now
+
+		if u.navDirty {
+			setCursor()
+			u.navDirty = false
+		}
+		if u.dirty {
+			sc = buildScene(t, cfg)
+			r.buildStatic(sc, &cfg)
+			u.dirty = false
+		}
+
+		cam.speed = float32(cfg.Speed)
+		cam.sens = float32(cfg.Look)
+		if cfg.Nav && !u.editing() {
+			cam.step(win, dt)
+		}
+
+		fw, fh := win.GetFramebufferSize() // not the window size, on a retina screen
+		r.begin(fw, fh)
+
+		aspect := float32(1)
+		if fh > 0 {
+			aspect = float32(fw) / float32(fh)
+		}
+		mvp := perspective(float32(cfg.Fov)*math.Pi/180, aspect, 0.1, 10000).mul(cam.view())
+
+		paint(r, mvp, sc, cam, &cfg, float32(face.line))
+
+		r.overlayOn()
+		u.draw(r, float32(fw), float32(fh))
+		r.overlayOff()
+
+		win.SwapBuffers()
+		glfw.PollEvents()
+	}
+}
+
+// paint is the space itself, and the only place to change how it looks.
+//
+// The circles, the cubes and the lines between folders were uploaded once and
+// cost nothing to draw again. Only what has to face the camera is rebuilt.
+func paint(r *renderer, mvp mat4, sc *scene, cam *camera, cfg *config, linePx float32) {
+	right := cam.right()
+	up := right.cross(cam.forward())
+
+	r.drawStatic(mvp, white)
+
+	// a folder points down into itself; ".." points back up at the one above
+	for _, m := range sc.marks {
+		switch m.kind {
+		case markDir:
+			r.triDown(m.at, float32(cfg.Tri), right, up)
+		case markUp:
+			r.triUp(m.at, float32(cfg.Tri), right, up)
 		}
 	}
-	if !e.plain {
-		fmt.Printf("\033[%d;1H", e.h)
+	r.flushLines(mvp, white)
+
+	for _, d := range sc.discs {
+		r.label(d.centre, d.n.name, right, up, float32(cfg.Text)/linePx)
 	}
+	r.flushText(mvp, white)
+
+	// a name rides on top of its own shape, lifted in world Y rather than
+	// screen up, so it holds still while you orbit
+	nameScale := float32(cfg.FileText) / linePx
+	for _, m := range sc.marks {
+		r.label(m.at.add(vec3{0, nameGap(m, cfg), 0}), m.name, right, up, nameScale)
+	}
+	r.flushText(mvp, dim)
 }
