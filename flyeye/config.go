@@ -23,6 +23,10 @@ type config struct {
 	Pad       float64 `json:"pad"`
 	Jitter    float64 `json:"jitter"`
 	Area      bool    `json:"area"`
+	Lift      float64 `json:"lift"`
+	Cube      float64 `json:"cube"`
+	Tri       float64 `json:"tri"`
+	FileText  float64 `json:"file_text"`
 }
 
 func defaults() config {
@@ -37,6 +41,10 @@ func defaults() config {
 		Pad:       0.35,
 		Jitter:    0.6,
 		Area:      false,
+		Lift:      1.2,
+		Cube:      0.9,
+		Tri:       1.1,
+		FileText:  1.1,
 	}
 }
 
@@ -92,6 +100,14 @@ func (c *config) fromFlags(set map[string]any) {
 				c.Pad = *v
 			case "jitter":
 				c.Jitter = *v
+			case "lift":
+				c.Lift = *v
+			case "cube":
+				c.Cube = *v
+			case "tri":
+				c.Tri = *v
+			case "file-text":
+				c.FileText = *v
 			}
 		case *bool:
 			switch f.Name {

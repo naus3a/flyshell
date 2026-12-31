@@ -414,3 +414,115 @@ func TestLabelFacesTheCamera(t *testing.T) {
 		}
 	}
 }
+
+// ---- what stands on the circumference ----
+
+func TestRingSitsOnTheCircle(t *testing.T) {
+	root, lk := sandboxish()
+	ps := arrange(dirsOf(root), vec3{0, 0, 0}, lk)
+	const lift = 1.2
+
+	for _, p := range ps {
+		ms := ringOf(p, lift)
+		if len(ms) != len(p.n.children) {
+			t.Fatalf("%s: %d marks for %d children", p.n.name, len(ms), len(p.n.children))
+		}
+		if len(ms) == 0 {
+			continue
+		}
+		var angles []float64
+		for _, m := range ms {
+			dx := m.at.x - p.centre.x
+			dz := m.at.z - p.centre.z
+			d := float32(math.Sqrt(float64(dx*dx + dz*dz)))
+			if !near(d, p.radius) {
+				t.Fatalf("%s: a mark is %v from the centre, want %v", p.n.name, d, p.radius)
+			}
+			if !near(m.at.y, p.centre.y+lift) {
+				t.Fatalf("%s: a mark is at y=%v, want %v", p.n.name, m.at.y, p.centre.y+lift)
+			}
+			angles = append(angles, math.Atan2(float64(dz), float64(dx)))
+		}
+		// evenly shared out: every gap the same
+		if len(angles) > 2 {
+			want := 2 * math.Pi / float64(len(angles))
+			for i := 1; i < len(angles); i++ {
+				gap := angles[i] - angles[i-1]
+				for gap < 0 {
+					gap += 2 * math.Pi
+				}
+				if math.Abs(gap-want) > 1e-4 {
+					t.Fatalf("%s: gap %d is %.4f, want %.4f", p.n.name, i, gap, want)
+				}
+			}
+		}
+		// and the first one stands where the circle itself starts
+		if !near(ms[0].at.x, p.centre.x+p.radius) || !near(ms[0].at.z, p.centre.z) {
+			t.Fatalf("%s: the ring does not start at +X", p.n.name)
+		}
+	}
+}
+
+// The ring must run in her order, which is by name.
+func TestRingFollowsHerOrder(t *testing.T) {
+	root := &node{name: "r", path: "/r", dir: true}
+	for _, nm := range []string{"alpha", "beta", "gamma"} {
+		root.children = append(root.children, &node{name: nm, path: "/r/" + nm})
+	}
+	p := placed{n: root, centre: vec3{0, 0, 0}, radius: 5}
+	ms := ringOf(p, 0)
+	for i, want := range []string{"alpha", "beta", "gamma"} {
+		if ms[i].n.name != want {
+			t.Fatalf("position %d holds %s, want %s", i, ms[i].n.name, want)
+		}
+	}
+}
+
+func TestEmptyFolderHasNoRing(t *testing.T) {
+	p := placed{n: &node{name: "empty", dir: true}, centre: vec3{1, 2, 3}, radius: 2}
+	if ms := ringOf(p, 1); ms != nil {
+		t.Fatalf("an empty folder produced %d marks", len(ms))
+	}
+}
+
+func TestTriangleFacesCameraAndPointsDown(t *testing.T) {
+	c := &camera{sens: 0.01}
+	c.look(0, 0)
+	c.look(-130, 40)
+	right := c.right()
+	up := right.cross(c.forward())
+	fwd := c.forward()
+
+	r := &renderer{}
+	centre := vec3{2, 5, -4}
+	r.triDown(centre, 2, right, up)
+
+	if got := len(r.verts) / 6; got != 3 {
+		t.Fatalf("%d lines, want 3", got)
+	}
+	var lowest float32 = 1e9
+	var lowestPt vec3
+	for i := 0; i < len(r.verts); i += 3 {
+		v := vec3{r.verts[i], r.verts[i+1], r.verts[i+2]}
+		if d := v.sub(centre).dot(fwd); math.Abs(float64(d)) > 1e-4 {
+			t.Fatalf("a vertex is %v out of the plane facing the camera", d)
+		}
+		if h := v.sub(centre).dot(up); h < lowest {
+			lowest, lowestPt = h, v
+		}
+	}
+	// exactly one vertex is the point, and it is below the middle
+	if lowest >= 0 {
+		t.Fatalf("no vertex below the centre: lowest is %v", lowest)
+	}
+	n := 0
+	for i := 0; i < len(r.verts); i += 3 {
+		v := vec3{r.verts[i], r.verts[i+1], r.verts[i+2]}
+		if v == lowestPt {
+			n++
+		}
+	}
+	if n != 2 { // the apex is an endpoint of two of the three lines
+		t.Fatalf("the point appears %d times, want 2", n)
+	}
+}

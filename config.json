@@ -8,5 +8,9 @@
 	"per_elem": 1,
 	"pad": 0.35,
 	"jitter": 0.6,
-	"area": false
+	"area": false,
+	"lift": 1.2,
+	"cube": 0.9,
+	"tri": 1.1,
+	"file_text": 0.5
 }

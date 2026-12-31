@@ -54,6 +54,10 @@ func main() {
 	pad := flag.Float64("pad", d.Pad, "room around the largest circle, as a fraction of it")
 	jitter := flag.Float64("jitter", d.Jitter, "how far a folder may wander off its cell, 0 to 1")
 	byArea := flag.Bool("area", d.Area, "count sets the area instead of the radius")
+	lift := flag.Float64("lift", d.Lift, "how far above the circle its contents sit")
+	cube := flag.Float64("cube", d.Cube, "side of the cube standing for a file")
+	tri := flag.Float64("tri", d.Tri, "size of the triangle standing for a subfolder")
+	fileText := flag.Float64("file-text", d.FileText, "world height of a filename")
 	flag.Parse()
 
 	cfg, found, err := loadConfig(*confPath)
@@ -63,7 +67,8 @@ func main() {
 	cfg.fromFlags(map[string]any{
 		"nav": nav, "speed": speed, "look": sens, "fov": fov, "text": textH,
 		"min-radius": minR, "per-elem": perElem, "pad": pad, "jitter": jitter,
-		"area": byArea,
+		"area": byArea, "lift": lift, "cube": cube, "tri": tri,
+		"file-text": fileText,
 	})
 	if found {
 		fmt.Fprintf(os.Stderr, "# settings from %s\n", *confPath)
@@ -217,6 +222,7 @@ func main() {
 		die(err)
 	}
 
+	var marks []mark // kept between frames so the slice is grown only once
 	last := glfw.GetTime()
 	for !win.ShouldClose() {
 		now := glfw.GetTime()
@@ -247,7 +253,7 @@ func main() {
 		}
 		mvp := perspective(float32(cfg.Fov)*math.Pi/180, aspect, 0.1, 10000).mul(cam.view())
 
-		paint(r, mvp, level, cam, float32(cfg.Text)/float32(face.line))
+		marks = paint(r, mvp, level, cam, &cfg, float32(face.line), marks)
 
 		r.overlayOn()
 		u.draw(r, float32(fw), float32(fh))
@@ -259,17 +265,40 @@ func main() {
 }
 
 // paint is the space itself, and the only place to change how it looks.
-func paint(r *renderer, mvp mat4, level []placed, cam *camera, textScale float32) {
+func paint(r *renderer, mvp mat4, level []placed, cam *camera, cfg *config, linePx float32, marks []mark) []mark {
+	// the names and the signs turn with the camera, so they stay legible
+	// from anywhere; a file's cube keeps its own orientation in the world
+	right := cam.right()
+	up := right.cross(cam.forward())
+
+	// gathered once and used by both passes, so a deep tree is not walked
+	// and allocated for twice in every frame
+	marks = marks[:0]
 	for _, p := range level {
 		r.ring(p.centre, p.radius)
+		marks = append(marks, ringOf(p, float32(cfg.Lift))...)
+	}
+	for _, m := range marks {
+		if m.n.dir {
+			r.triDown(m.at, float32(cfg.Tri), right, up)
+		} else {
+			r.box(m.at, float32(cfg.Cube))
+		}
 	}
 	r.flushLines(mvp, white)
 
-	// the names turn with the camera, so they stay legible from anywhere
-	right := cam.right()
-	up := right.cross(cam.forward())
 	for _, p := range level {
-		r.label(p.centre, p.n.name, right, up, textScale)
+		r.label(p.centre, p.n.name, right, up, float32(cfg.Text)/linePx)
 	}
 	r.flushText(mvp, white)
+
+	// a name rides on top of its own shape, lifted in world Y rather than
+	// screen up, so it holds still while you orbit
+	nameScale := float32(cfg.FileText) / linePx
+	for _, m := range marks {
+		r.label(m.at.add(vec3{0, nameGap(m, cfg), 0}), m.n.name, right, up, nameScale)
+	}
+	r.flushText(mvp, dim)
+
+	return marks
 }

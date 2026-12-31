@@ -358,3 +358,16 @@ func (r *renderer) widthPx(s string, scale float32) float32 {
 // overlayOn lifts the depth test so the panel sits above the space.
 func (r *renderer) overlayOn()  { gl.Disable(gl.DEPTH_TEST) }
 func (r *renderer) overlayOff() { gl.Enable(gl.DEPTH_TEST) }
+
+// triDown is a wireframe triangle with its point downward, turned to face the
+// camera. A folder is a sign rather than an object, so unlike a file's cube
+// it has no fixed orientation of its own, and never vanishes edge on.
+func (r *renderer) triDown(centre vec3, size float32, right, up vec3) {
+	h := size / 2
+	apex := centre.add(up.scale(-h))
+	tl := centre.add(right.scale(-h)).add(up.scale(h))
+	tr := centre.add(right.scale(h)).add(up.scale(h))
+	r.line(tl, tr)
+	r.line(tr, apex)
+	r.line(apex, tl)
+}

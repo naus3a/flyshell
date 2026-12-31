@@ -147,3 +147,45 @@ func lookOf(c config) look {
 	}
 	return lk
 }
+
+// ---- what a folder holds, arranged on its edge ----
+
+// mark is one thing inside a folder, standing on that folder's circumference.
+type mark struct {
+	n  *node
+	at vec3
+}
+
+// ringOf shares a folder's contents evenly round its edge and lifts them
+// clear of the plane.
+//
+// The order is the order of n.children, which tree.go sorted by name: the
+// same sort flyshell's look() uses, so this ring runs the way hers does.
+// It starts at +X, where the circle itself starts, so a mark sits on the
+// line rather than beside it.
+func ringOf(p placed, lift float32) []mark {
+	kids := p.n.children
+	if len(kids) == 0 {
+		return nil
+	}
+	out := make([]mark, 0, len(kids))
+	for i, k := range kids {
+		a := 2 * math.Pi * float64(i) / float64(len(kids))
+		out = append(out, mark{n: k, at: vec3{
+			x: p.centre.x + p.radius*float32(math.Cos(a)),
+			y: p.centre.y + lift,
+			z: p.centre.z + p.radius*float32(math.Sin(a)),
+		}})
+	}
+	return out
+}
+
+// nameGap is how far above a mark its name sits: clear of whatever shape
+// stands there, plus a little air.
+func nameGap(m mark, c *config) float32 {
+	size := c.Cube
+	if m.n.dir {
+		size = c.Tri
+	}
+	return float32(size/2 + c.FileText*0.7)
+}
