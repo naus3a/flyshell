@@ -71,6 +71,12 @@ type renderer struct {
 	tpos                        []float32 // x,y,z
 	tuv                         []float32 // u,v
 
+	// the rings, the cubes and the vertical lines never move: they are
+	// uploaded once and drawn with no work on the processor at all. Only the
+	// camera-facing parts are rebuilt per frame.
+	staticVAO, staticVBO uint32
+	staticN              int32
+
 	face *typeface
 	w, h int
 }
@@ -138,6 +144,13 @@ func newRenderer(face *typeface) (*renderer, error) {
 	gl.UseProgram(r.lineProg)
 	r.lineMVP = gl.GetUniformLocation(r.lineProg, gl.Str("uMVP\x00"))
 	r.lineColor = gl.GetUniformLocation(r.lineProg, gl.Str("uColor\x00"))
+
+	gl.GenVertexArrays(1, &r.staticVAO)
+	gl.BindVertexArray(r.staticVAO)
+	gl.GenBuffers(1, &r.staticVBO)
+	gl.BindBuffer(gl.ARRAY_BUFFER, r.staticVBO)
+	gl.EnableVertexAttribArray(0)
+	gl.VertexAttribPointer(0, 3, gl.FLOAT, false, 0, nil)
 
 	if r.textProg, err = link(textVert, textFrag); err != nil {
 		return nil, err
@@ -370,4 +383,58 @@ func (r *renderer) triDown(centre vec3, size float32, right, up vec3) {
 	r.line(tl, tr)
 	r.line(tr, apex)
 	r.line(apex, tl)
+}
+
+// ---- the part that does not move ----
+
+// setStatic uploads the geometry that only changes when a setting does.
+func (r *renderer) setStatic(v []float32) {
+	r.staticN = int32(len(v) / 3)
+	gl.BindVertexArray(r.staticVAO)
+	gl.BindBuffer(gl.ARRAY_BUFFER, r.staticVBO)
+	if len(v) == 0 {
+		return
+	}
+	gl.BufferData(gl.ARRAY_BUFFER, len(v)*4, gl.Ptr(v), gl.STATIC_DRAW)
+}
+
+// buildStatic gathers everything fixed in the world: the circles, the cubes
+// standing for files, and the lines joining a folder to its subfolders.
+func (r *renderer) buildStatic(s *scene, c *config) {
+	r.verts = r.verts[:0]
+	for _, d := range s.discs {
+		r.ring(d.centre, d.radius)
+	}
+	for _, m := range s.marks {
+		if m.kind == markFile {
+			r.box(m.at, float32(c.Cube))
+		}
+	}
+	for _, dp := range s.drops {
+		r.line(dp[0], dp[1])
+	}
+	r.setStatic(r.verts)
+	r.verts = r.verts[:0]
+}
+
+func (r *renderer) drawStatic(mvp mat4, c rgba) {
+	if r.staticN == 0 {
+		return
+	}
+	gl.UseProgram(r.lineProg)
+	gl.BindVertexArray(r.staticVAO)
+	gl.UniformMatrix4fv(r.lineMVP, 1, false, &mvp[0])
+	gl.Uniform4f(r.lineColor, c.r, c.g, c.b, c.a)
+	gl.DrawArrays(gl.LINES, 0, r.staticN)
+}
+
+// triUp is the way back out: a triangle pointing at the folder upstairs.
+func (r *renderer) triUp(centre vec3, size float32, right, up vec3) {
+	h := size / 2
+	apex := centre.add(up.scale(h))
+	bl := centre.add(right.scale(-h)).add(up.scale(-h))
+	br := centre.add(right.scale(h)).add(up.scale(-h))
+	r.line(bl, br)
+	r.line(br, apex)
+	r.line(apex, bl)
 }

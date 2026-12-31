@@ -1,5 +1,5 @@
 {
-	"nav": true,
+	"nav": false,
 	"speed": 40,
 	"look": 0.0022,
 	"fov": 52,
@@ -12,5 +12,6 @@
 	"lift": 1.2,
 	"cube": 0.9,
 	"tri": 1.1,
-	"file_text": 0.5
+	"file_text": 0.5,
+	"step": 3
 }

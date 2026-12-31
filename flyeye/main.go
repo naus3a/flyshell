@@ -58,6 +58,7 @@ func main() {
 	cube := flag.Float64("cube", d.Cube, "side of the cube standing for a file")
 	tri := flag.Float64("tri", d.Tri, "size of the triangle standing for a subfolder")
 	fileText := flag.Float64("file-text", d.FileText, "world height of a filename")
+	step := flag.Float64("step", d.Step, "how far each folder drops below the one before it")
 	flag.Parse()
 
 	cfg, found, err := loadConfig(*confPath)
@@ -68,7 +69,7 @@ func main() {
 		"nav": nav, "speed": speed, "look": sens, "fov": fov, "text": textH,
 		"min-radius": minR, "per-elem": perElem, "pad": pad, "jitter": jitter,
 		"area": byArea, "lift": lift, "cube": cube, "tri": tri,
-		"file-text": fileText,
+		"file-text": fileText, "step": step,
 	})
 	if found {
 		fmt.Fprintf(os.Stderr, "# settings from %s\n", *confPath)
@@ -89,8 +90,9 @@ func main() {
 		fmt.Fprintf(os.Stderr, "# stopped at -max-nodes %d: the picture is partial\n", *maxNodes)
 	}
 
-	level := arrange(dirsOf(t.root), vec3{0, 0, 0}, lookOf(cfg))
-	fmt.Fprintf(os.Stderr, "# %d folders at the root level\n", len(level))
+	sc := buildScene(t, cfg)
+	fmt.Fprintf(os.Stderr, "# %d folders, %d things on their edges, %d levels deep\n",
+		len(sc.discs), len(sc.marks), t.deepest)
 
 	if err := glfw.Init(); err != nil {
 		die(err)
@@ -132,7 +134,7 @@ func main() {
 	}
 
 	// stand back far enough to hold the whole level, and look down at it
-	e := extent(level)
+	e := extent(sc.discs)
 	high, back := e*0.9, e*1.7
 	cam := &camera{
 		pos:   vec3{0, high, back},
@@ -221,8 +223,8 @@ func main() {
 	if err != nil {
 		die(err)
 	}
+	r.buildStatic(sc, &cfg)
 
-	var marks []mark // kept between frames so the slice is grown only once
 	last := glfw.GetTime()
 	for !win.ShouldClose() {
 		now := glfw.GetTime()
@@ -234,7 +236,8 @@ func main() {
 			u.navDirty = false
 		}
 		if u.dirty {
-			level = arrange(dirsOf(t.root), vec3{0, 0, 0}, lookOf(cfg))
+			sc = buildScene(t, cfg)
+			r.buildStatic(sc, &cfg)
 			u.dirty = false
 		}
 
@@ -253,7 +256,7 @@ func main() {
 		}
 		mvp := perspective(float32(cfg.Fov)*math.Pi/180, aspect, 0.1, 10000).mul(cam.view())
 
-		marks = paint(r, mvp, level, cam, &cfg, float32(face.line), marks)
+		paint(r, mvp, sc, cam, &cfg, float32(face.line))
 
 		r.overlayOn()
 		u.draw(r, float32(fw), float32(fh))
@@ -265,40 +268,36 @@ func main() {
 }
 
 // paint is the space itself, and the only place to change how it looks.
-func paint(r *renderer, mvp mat4, level []placed, cam *camera, cfg *config, linePx float32, marks []mark) []mark {
-	// the names and the signs turn with the camera, so they stay legible
-	// from anywhere; a file's cube keeps its own orientation in the world
+//
+// The circles, the cubes and the lines between folders were uploaded once and
+// cost nothing to draw again. Only what has to face the camera is rebuilt.
+func paint(r *renderer, mvp mat4, sc *scene, cam *camera, cfg *config, linePx float32) {
 	right := cam.right()
 	up := right.cross(cam.forward())
 
-	// gathered once and used by both passes, so a deep tree is not walked
-	// and allocated for twice in every frame
-	marks = marks[:0]
-	for _, p := range level {
-		r.ring(p.centre, p.radius)
-		marks = append(marks, ringOf(p, float32(cfg.Lift))...)
-	}
-	for _, m := range marks {
-		if m.n.dir {
+	r.drawStatic(mvp, white)
+
+	// a folder points down into itself; ".." points back up at the one above
+	for _, m := range sc.marks {
+		switch m.kind {
+		case markDir:
 			r.triDown(m.at, float32(cfg.Tri), right, up)
-		} else {
-			r.box(m.at, float32(cfg.Cube))
+		case markUp:
+			r.triUp(m.at, float32(cfg.Tri), right, up)
 		}
 	}
 	r.flushLines(mvp, white)
 
-	for _, p := range level {
-		r.label(p.centre, p.n.name, right, up, float32(cfg.Text)/linePx)
+	for _, d := range sc.discs {
+		r.label(d.centre, d.n.name, right, up, float32(cfg.Text)/linePx)
 	}
 	r.flushText(mvp, white)
 
 	// a name rides on top of its own shape, lifted in world Y rather than
 	// screen up, so it holds still while you orbit
 	nameScale := float32(cfg.FileText) / linePx
-	for _, m := range marks {
-		r.label(m.at.add(vec3{0, nameGap(m, cfg), 0}), m.n.name, right, up, nameScale)
+	for _, m := range sc.marks {
+		r.label(m.at.add(vec3{0, nameGap(m, cfg), 0}), m.name, right, up, nameScale)
 	}
 	r.flushText(mvp, dim)
-
-	return marks
 }

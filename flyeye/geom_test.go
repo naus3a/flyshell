@@ -419,31 +419,28 @@ func TestLabelFacesTheCamera(t *testing.T) {
 
 func TestRingSitsOnTheCircle(t *testing.T) {
 	root, lk := sandboxish()
-	ps := arrange(dirsOf(root), vec3{0, 0, 0}, lk)
-	const lift = 1.2
+	lk.lift, lk.step = 1.2, 3
+	ds := arrange(dirsOf(root), vec3{0, 0, 0}, lk)
 
-	for _, p := range ps {
-		ms := ringOf(p, lift)
-		if len(ms) != len(p.n.children) {
-			t.Fatalf("%s: %d marks for %d children", p.n.name, len(ms), len(p.n.children))
+	for _, d := range ds {
+		ms := ringMarks(d, lk)
+		if len(ms) != len(d.n.children) { // the top level has no ".."
+			t.Fatalf("%s: %d marks for %d children", d.n.name, len(ms), len(d.n.children))
 		}
 		if len(ms) == 0 {
 			continue
 		}
 		var angles []float64
 		for _, m := range ms {
-			dx := m.at.x - p.centre.x
-			dz := m.at.z - p.centre.z
-			d := float32(math.Sqrt(float64(dx*dx + dz*dz)))
-			if !near(d, p.radius) {
-				t.Fatalf("%s: a mark is %v from the centre, want %v", p.n.name, d, p.radius)
+			dx, dz := m.at.x-d.centre.x, m.at.z-d.centre.z
+			if r := float32(math.Sqrt(float64(dx*dx + dz*dz))); !near(r, d.radius) {
+				t.Fatalf("%s: a mark is %v from the centre, want %v", d.n.name, r, d.radius)
 			}
-			if !near(m.at.y, p.centre.y+lift) {
-				t.Fatalf("%s: a mark is at y=%v, want %v", p.n.name, m.at.y, p.centre.y+lift)
+			if !near(m.at.y, d.centre.y+lk.lift) {
+				t.Fatalf("%s: a mark is at y=%v, want %v", d.n.name, m.at.y, d.centre.y+lk.lift)
 			}
 			angles = append(angles, math.Atan2(float64(dz), float64(dx)))
 		}
-		// evenly shared out: every gap the same
 		if len(angles) > 2 {
 			want := 2 * math.Pi / float64(len(angles))
 			for i := 1; i < len(angles); i++ {
@@ -452,35 +449,33 @@ func TestRingSitsOnTheCircle(t *testing.T) {
 					gap += 2 * math.Pi
 				}
 				if math.Abs(gap-want) > 1e-4 {
-					t.Fatalf("%s: gap %d is %.4f, want %.4f", p.n.name, i, gap, want)
+					t.Fatalf("%s: gap %d is %.4f, want %.4f", d.n.name, i, gap, want)
 				}
 			}
 		}
-		// and the first one stands where the circle itself starts
-		if !near(ms[0].at.x, p.centre.x+p.radius) || !near(ms[0].at.z, p.centre.z) {
-			t.Fatalf("%s: the ring does not start at +X", p.n.name)
+		if !near(ms[0].at.x, d.centre.x+d.radius) || !near(ms[0].at.z, d.centre.z) {
+			t.Fatalf("%s: the top level ring does not start at +X", d.n.name)
 		}
 	}
 }
 
-// The ring must run in her order, which is by name.
 func TestRingFollowsHerOrder(t *testing.T) {
 	root := &node{name: "r", path: "/r", dir: true}
 	for _, nm := range []string{"alpha", "beta", "gamma"} {
 		root.children = append(root.children, &node{name: nm, path: "/r/" + nm})
 	}
-	p := placed{n: root, centre: vec3{0, 0, 0}, radius: 5}
-	ms := ringOf(p, 0)
+	d := &disc{n: root, centre: vec3{0, 0, 0}, radius: 5}
+	ms := ringMarks(d, look{})
 	for i, want := range []string{"alpha", "beta", "gamma"} {
-		if ms[i].n.name != want {
-			t.Fatalf("position %d holds %s, want %s", i, ms[i].n.name, want)
+		if ms[i].name != want {
+			t.Fatalf("position %d holds %s, want %s", i, ms[i].name, want)
 		}
 	}
 }
 
 func TestEmptyFolderHasNoRing(t *testing.T) {
-	p := placed{n: &node{name: "empty", dir: true}, centre: vec3{1, 2, 3}, radius: 2}
-	if ms := ringOf(p, 1); ms != nil {
+	d := &disc{n: &node{name: "empty", dir: true}, centre: vec3{1, 2, 3}, radius: 2}
+	if ms := ringMarks(d, look{}); ms != nil {
 		t.Fatalf("an empty folder produced %d marks", len(ms))
 	}
 }
@@ -493,36 +488,259 @@ func TestTriangleFacesCameraAndPointsDown(t *testing.T) {
 	up := right.cross(c.forward())
 	fwd := c.forward()
 
-	r := &renderer{}
-	centre := vec3{2, 5, -4}
-	r.triDown(centre, 2, right, up)
+	for _, tc := range []struct {
+		name string
+		draw func(*renderer, vec3, float32, vec3, vec3)
+		sign float32
+	}{
+		{"down", (*renderer).triDown, -1},
+		{"up", (*renderer).triUp, +1},
+	} {
+		r := &renderer{}
+		centre := vec3{2, 5, -4}
+		tc.draw(r, centre, 2, right, up)
 
-	if got := len(r.verts) / 6; got != 3 {
-		t.Fatalf("%d lines, want 3", got)
-	}
-	var lowest float32 = 1e9
-	var lowestPt vec3
-	for i := 0; i < len(r.verts); i += 3 {
-		v := vec3{r.verts[i], r.verts[i+1], r.verts[i+2]}
-		if d := v.sub(centre).dot(fwd); math.Abs(float64(d)) > 1e-4 {
-			t.Fatalf("a vertex is %v out of the plane facing the camera", d)
+		if got := len(r.verts) / 6; got != 3 {
+			t.Fatalf("%s: %d lines, want 3", tc.name, got)
 		}
-		if h := v.sub(centre).dot(up); h < lowest {
-			lowest, lowestPt = h, v
+		var far float32
+		var farPt vec3
+		for i := 0; i < len(r.verts); i += 3 {
+			v := vec3{r.verts[i], r.verts[i+1], r.verts[i+2]}
+			if d := v.sub(centre).dot(fwd); math.Abs(float64(d)) > 1e-4 {
+				t.Fatalf("%s: a vertex is %v out of the camera's plane", tc.name, d)
+			}
+			if h := v.sub(centre).dot(up) * tc.sign; h > far {
+				far, farPt = h, v
+			}
+		}
+		if far <= 0 {
+			t.Fatalf("%s: no vertex on the pointing side", tc.name)
+		}
+		n := 0
+		for i := 0; i < len(r.verts); i += 3 {
+			if (vec3{r.verts[i], r.verts[i+1], r.verts[i+2]}) == farPt {
+				n++
+			}
+		}
+		if n != 2 { // the apex ends two of the three lines
+			t.Fatalf("%s: the point appears %d times, want 2", tc.name, n)
 		}
 	}
-	// exactly one vertex is the point, and it is below the middle
-	if lowest >= 0 {
-		t.Fatalf("no vertex below the centre: lowest is %v", lowest)
+}
+
+// A name must clear the shape it sits on, whichever shape that is.
+func TestNameGapFollowsTheShape(t *testing.T) {
+	c := defaults()
+	c.Cube, c.Tri, c.FileText = 1, 4, 2
+
+	file := mark{name: "f", kind: markFile}
+	folder := mark{name: "d", kind: markDir}
+	back := mark{name: "..", kind: markUp}
+
+	if got, want := nameGap(file, &c), float32(1.0/2+2*0.7); !near(got, want) {
+		t.Fatalf("a file's name sits at %v, want %v", got, want)
 	}
-	n := 0
-	for i := 0; i < len(r.verts); i += 3 {
-		v := vec3{r.verts[i], r.verts[i+1], r.verts[i+2]}
-		if v == lowestPt {
-			n++
+	for _, m := range []mark{folder, back} {
+		if got, want := nameGap(m, &c), float32(4.0/2+2*0.7); !near(got, want) {
+			t.Fatalf("%s sits at %v, want %v", m.name, got, want)
 		}
 	}
-	if n != 2 { // the apex is an endpoint of two of the three lines
-		t.Fatalf("the point appears %d times, want 2", n)
+	if nameGap(folder, &c) <= nameGap(file, &c) {
+		t.Fatal("the bigger shape did not push its name further out")
+	}
+	if nameGap(file, &c) <= float32(c.Cube/2) || nameGap(folder, &c) <= float32(c.Tri/2) {
+		t.Fatal("a name overlaps its own shape")
+	}
+}
+
+// ---- the whole tree ----
+
+// deepTree is a few levels with branching, for exercising the recursion.
+func deepTree() *tree {
+	mk := func(parent *node, name string, dir bool) *node {
+		n := &node{name: name, path: parent.path + "/" + name, dir: dir,
+			depth: parent.depth + 1, parent: parent}
+		parent.children = append(parent.children, n)
+		return n
+	}
+	root := &node{name: "r", path: "/r", dir: true}
+	for _, a := range []string{"alpha", "beta"} {
+		A := mk(root, a, true)
+		for _, b := range []string{"one", "two", "three"} {
+			B := mk(A, b, true)
+			mk(B, "leaf.txt", false)
+			if b == "two" {
+				C := mk(B, "deeper", true)
+				mk(C, "bottom.txt", false)
+			}
+		}
+		mk(A, "note.txt", false)
+	}
+	return &tree{root: root, nodes: 1, dirs: 1, deepest: 4}
+}
+
+func TestEveryFolderGetsADisc(t *testing.T) {
+	tr := deepTree()
+	s := buildScene(tr, defaults())
+
+	var want int
+	var count func(*node)
+	count = func(n *node) {
+		for _, c := range n.children {
+			if c.dir {
+				want++
+				count(c)
+			}
+		}
+	}
+	count(tr.root)
+	if len(s.discs) != want {
+		t.Fatalf("%d discs for %d folders", len(s.discs), want)
+	}
+	// one line down per folder below the top level
+	top := len(dirsOf(tr.root))
+	if len(s.drops) != want-top {
+		t.Fatalf("%d lines for %d hanging folders", len(s.drops), want-top)
+	}
+}
+
+// Nothing can overlap, because nothing shares a plane.
+func TestDiscsNeverShareAPlane(t *testing.T) {
+	s := buildScene(deepTree(), defaults())
+	seen := map[float32][]string{}
+	for _, d := range s.discs {
+		if d.parent == nil {
+			continue // the top level is a grid, and shares one plane by design
+		}
+		seen[d.centre.y] = append(seen[d.centre.y], d.n.name)
+	}
+	for y, names := range seen {
+		if len(names) > 1 {
+			t.Fatalf("%v holds more than one disc: %v", y, names)
+		}
+	}
+}
+
+func TestEachDiscIsBelowItsParent(t *testing.T) {
+	s := buildScene(deepTree(), defaults())
+	c := defaults()
+	for _, d := range s.discs {
+		if d.parent == nil {
+			continue
+		}
+		if d.centre.y >= d.parent.centre.y {
+			t.Fatalf("%s at y=%v is not below %s at y=%v",
+				d.n.name, d.centre.y, d.parent.n.name, d.parent.centre.y)
+		}
+		if gap := d.parent.centre.y - d.centre.y; gap < float32(c.Step)-1e-4 {
+			t.Fatalf("%s is only %v below its parent, want at least %v",
+				d.n.name, gap, c.Step)
+		}
+	}
+}
+
+// The line lands on the disc, and the disc reaches away from its parent.
+func TestHangingGeometry(t *testing.T) {
+	c := defaults()
+	lk := lookOf(c)
+	s := buildScene(deepTree(), c)
+
+	byNode := map[*node]*disc{}
+	for _, d := range s.discs {
+		byNode[d.n] = d
+	}
+
+	for _, d := range s.discs {
+		if d.parent == nil {
+			continue
+		}
+		// the contact point is on this disc's own circumference
+		dx, dz := d.contact.x-d.centre.x, d.contact.z-d.centre.z
+		if r := float32(math.Sqrt(float64(dx*dx + dz*dz))); !near(r, d.radius) {
+			t.Fatalf("%s: the line lands %v from the centre, want %v on the edge",
+				d.n.name, r, d.radius)
+		}
+		// and at the level of its ring, so the line joins triangle to triangle
+		if !near(d.contact.y, d.centre.y+lk.lift) {
+			t.Fatalf("%s: the contact is at y=%v, want %v", d.n.name, d.contact.y, d.centre.y+lk.lift)
+		}
+		// inward really points back at the line
+		wantX := d.centre.x + d.radius*float32(math.Cos(float64(d.inward)))
+		wantZ := d.centre.z + d.radius*float32(math.Sin(float64(d.inward)))
+		if !near(wantX, d.contact.x) || !near(wantZ, d.contact.z) {
+			t.Fatalf("%s: inward does not point at the contact", d.n.name)
+		}
+		// the disc reaches outward: its centre is further from the parent's
+		// centre than the contact point is
+		p := d.parent
+		dc := math.Hypot(float64(d.centre.x-p.centre.x), float64(d.centre.z-p.centre.z))
+		pc := math.Hypot(float64(d.contact.x-p.centre.x), float64(d.contact.z-p.centre.z))
+		if dc <= pc {
+			t.Fatalf("%s reaches inward: centre %.3f from parent, contact %.3f",
+				d.n.name, dc, pc)
+		}
+		if !near(float32(pc), p.radius) {
+			t.Fatalf("%s: the line does not drop from the parent's edge (%.3f vs %v)",
+				d.n.name, pc, p.radius)
+		}
+	}
+
+	// every line runs straight down, from a triangle to a contact point
+	for _, dp := range s.drops {
+		if !near(dp[0].x, dp[1].x) || !near(dp[0].z, dp[1].z) {
+			t.Fatalf("a line is not vertical: %+v to %+v", dp[0], dp[1])
+		}
+		if dp[1].y >= dp[0].y {
+			t.Fatalf("a line does not go down: %v to %v", dp[0].y, dp[1].y)
+		}
+	}
+}
+
+// ".." stands where the line lands, and only where she would have one.
+func TestDotDot(t *testing.T) {
+	c := defaults()
+	s := buildScene(deepTree(), c)
+
+	for _, d := range s.discs {
+		ms := ringMarks(d, lookOf(c))
+		var ups int
+		for _, m := range ms {
+			if m.kind != markUp {
+				continue
+			}
+			ups++
+			if m.name != ".." {
+				t.Fatalf("%s: the way back is called %q", d.n.name, m.name)
+			}
+			if m.at != d.contact {
+				t.Fatalf("%s: %q is not at the contact point", d.n.name, m.name)
+			}
+			if m.n != d.parent.n {
+				t.Fatalf("%s: %q does not refer to the folder above", d.n.name, m.name)
+			}
+		}
+		switch {
+		case d.parent == nil && ups != 0:
+			t.Fatalf("%s is at the top level but has %q", d.n.name, "..")
+		case d.parent != nil && ups != 1:
+			t.Fatalf("%s has %d ways back out, want 1", d.n.name, ups)
+		}
+		if want := len(d.n.children) + ups; len(ms) != want {
+			t.Fatalf("%s: ring holds %d, want %d", d.n.name, len(ms), want)
+		}
+	}
+}
+
+func TestSceneIsStable(t *testing.T) {
+	c := defaults()
+	a, b := buildScene(deepTree(), c), buildScene(deepTree(), c)
+	if len(a.discs) != len(b.discs) {
+		t.Fatal("the tree placed differently between runs")
+	}
+	for i := range a.discs {
+		if a.discs[i].centre != b.discs[i].centre || a.discs[i].radius != b.discs[i].radius {
+			t.Fatalf("%s moved between runs", a.discs[i].n.name)
+		}
 	}
 }

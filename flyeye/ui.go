@@ -59,10 +59,11 @@ func newUI(c *config, path string) *ui {
 			{name: "pad", kind: kFloat, f: &c.Pad, layout: true},
 			{name: "jitter", kind: kFloat, f: &c.Jitter, layout: true},
 			{name: "area", kind: kBool, b: &c.Area, layout: true},
-			{name: "lift", kind: kFloat, f: &c.Lift},
-			{name: "cube", kind: kFloat, f: &c.Cube},
+			{name: "lift", kind: kFloat, f: &c.Lift, layout: true},
+			{name: "cube", kind: kFloat, f: &c.Cube, layout: true},
 			{name: "triangle", kind: kFloat, f: &c.Tri},
 			{name: "file text", kind: kFloat, f: &c.FileText},
+			{name: "step", kind: kFloat, f: &c.Step, layout: true},
 		},
 	}
 }

@@ -27,6 +27,7 @@ type config struct {
 	Cube      float64 `json:"cube"`
 	Tri       float64 `json:"tri"`
 	FileText  float64 `json:"file_text"`
+	Step      float64 `json:"step"`
 }
 
 func defaults() config {
@@ -45,6 +46,7 @@ func defaults() config {
 		Cube:      0.9,
 		Tri:       1.1,
 		FileText:  1.1,
+		Step:      3,
 	}
 }
 
@@ -108,6 +110,8 @@ func (c *config) fromFlags(set map[string]any) {
 				c.Tri = *v
 			case "file-text":
 				c.FileText = *v
+			case "step":
+				c.Step = *v
 			}
 		case *bool:
 			switch f.Name {
