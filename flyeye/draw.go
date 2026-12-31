@@ -84,6 +84,7 @@ type renderer struct {
 	thickProg                                  uint32
 	thickMVP, thickRes, thickWidth, thickColor int32
 	frame                                      thickBuf
+	signs                                      thickBuf
 
 	face *typeface
 	w, h int
@@ -176,6 +177,7 @@ func newRenderer(face *typeface) (*renderer, error) {
 	r.thickWidth = gl.GetUniformLocation(r.thickProg, gl.Str("uWidth\x00"))
 	r.thickColor = gl.GetUniformLocation(r.thickProg, gl.Str("uColor\x00"))
 	r.frame = r.newThick()
+	r.signs = r.newThick()
 
 	if r.textProg, err = link(textVert, textFrag); err != nil {
 		return nil, err
@@ -449,7 +451,25 @@ func (r *renderer) buildStatic(s *scene, c *config) {
 
 // buildFrame uploads the circles and the vertical lines as widened geometry.
 func (r *renderer) buildFrame(s *scene) {
-	r.frame.upload(frameLines(s, r))
+	r.frame.upload(frameLines(s, r), gl.STATIC_DRAW)
+}
+
+// buildSigns gathers the triangles. They face the camera, so unlike the rest
+// of the frame they have to be rebuilt every frame.
+func (r *renderer) buildSigns(s *scene, c *config, right, up vec3) {
+	r.verts = r.verts[:0]
+	for _, d := range s.discs {
+		for _, m := range d.marks {
+			switch m.kind {
+			case markDir:
+				r.triDown(m.at, float32(c.Tri), right, up)
+			case markUp:
+				r.triUp(m.at, float32(c.Tri), right, up)
+			}
+		}
+	}
+	r.signs.upload(r.verts, gl.DYNAMIC_DRAW)
+	r.verts = r.verts[:0]
 }
 
 func (r *renderer) drawStatic(mvp mat4, c rgba) {

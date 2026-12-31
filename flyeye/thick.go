@@ -104,7 +104,7 @@ func (r *renderer) newThick() thickBuf {
 	return t
 }
 
-func (t *thickBuf) upload(seg []float32) {
+func (t *thickBuf) upload(seg []float32, usage uint32) {
 	pos, oth, sd := expand(seg)
 	t.n = int32(len(pos) / 3)
 	gl.BindVertexArray(t.vao)
@@ -116,7 +116,7 @@ func (t *thickBuf) upload(seg []float32) {
 		d   []float32
 	}{{t.posVBO, pos}, {t.othVBO, oth}, {t.sdVBO, sd}} {
 		gl.BindBuffer(gl.ARRAY_BUFFER, p.vbo)
-		gl.BufferData(gl.ARRAY_BUFFER, len(p.d)*4, gl.Ptr(p.d), gl.STATIC_DRAW)
+		gl.BufferData(gl.ARRAY_BUFFER, len(p.d)*4, gl.Ptr(p.d), usage)
 	}
 }
 

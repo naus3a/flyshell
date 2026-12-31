@@ -342,6 +342,12 @@ func main() {
 		}
 		mvp := perspective(float32(cfg.Fov)*math.Pi/180, aspect, 0.1, 10000).mul(cam.view())
 
+		// the triangles face the camera, so they are rebuilt before anything
+		// is drawn and then used by both passes
+		camRight := cam.right()
+		camUp := camRight.cross(cam.forward())
+		r.buildSigns(sc, &cfg, camRight, camUp)
+
 		// the frame is drawn once into a small buffer, blurred, and laid
 		// down as the base layer; then everything is drawn sharp on top
 		lit := cfg.Glow > 0
@@ -358,6 +364,7 @@ func main() {
 			gw.begin()
 			r.w, r.h = int(gw.w), int(gw.h)
 			r.drawThick(&r.frame, mvp, white, float32(cfg.LineWidth)/glowDivisor)
+			r.drawThick(&r.signs, mvp, white, float32(cfg.LineWidth)/glowDivisor)
 			gw.blur(int(cfg.Rounds), float32(cfg.Blur))
 			gw.composite(fw, fh, float32(cfg.Glow))
 		}
@@ -387,21 +394,9 @@ func paint(r *renderer, mvp mat4, sc *scene, cam *camera, cfg *config, linePx fl
 	up := right.cross(cam.forward())
 
 	r.drawThick(&r.frame, mvp, white, float32(cfg.LineWidth))
+	r.drawThick(&r.signs, mvp, white, float32(cfg.LineWidth))
 	r.drawStatic(mvp, white)
 	r.drawEggs(mvp, white)
-
-	// a folder points down into itself; ".." points back up at the one above
-	for _, d := range sc.discs {
-		for _, m := range d.marks {
-			switch m.kind {
-			case markDir:
-				r.triDown(m.at, float32(cfg.Tri), right, up)
-			case markUp:
-				r.triUp(m.at, float32(cfg.Tri), right, up)
-			}
-		}
-	}
-	r.flushLines(mvp, white)
 
 	for _, d := range sc.discs {
 		r.label(d.centre, d.n.name, right, up, float32(cfg.Text)/linePx)
