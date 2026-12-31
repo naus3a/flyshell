@@ -1,5 +1,5 @@
 {
-	"nav": false,
+	"nav": true,
 	"speed": 40,
 	"look": 0.0022,
 	"fov": 52,
@@ -13,5 +13,12 @@
 	"cube": 0.9,
 	"tri": 1.1,
 	"file_text": 0.5,
-	"step": 3
+	"step": 3,
+	"pilot": true,
+	"glide": 0.5,
+	"egg": 0.35,
+	"line_width": 5,
+	"glow": 3,
+	"blur": 2,
+	"rounds": 2
 }

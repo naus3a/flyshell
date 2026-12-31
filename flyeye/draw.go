@@ -79,6 +79,12 @@ type renderer struct {
 	eggVAO, eggVBO       uint32
 	eggN                 int32
 
+	// the structure of the drawing, carried as triangles so it can have
+	// width, and drawn again into the glow buffer
+	thickProg                                  uint32
+	thickMVP, thickRes, thickWidth, thickColor int32
+	frame                                      thickBuf
+
 	face *typeface
 	w, h int
 }
@@ -161,6 +167,16 @@ func newRenderer(face *typeface) (*renderer, error) {
 	gl.EnableVertexAttribArray(0)
 	gl.VertexAttribPointer(0, 3, gl.FLOAT, false, 0, nil)
 
+	if r.thickProg, err = link(thickVert, lineFrag); err != nil {
+		return nil, err
+	}
+	gl.UseProgram(r.thickProg)
+	r.thickMVP = gl.GetUniformLocation(r.thickProg, gl.Str("uMVP\x00"))
+	r.thickRes = gl.GetUniformLocation(r.thickProg, gl.Str("uRes\x00"))
+	r.thickWidth = gl.GetUniformLocation(r.thickProg, gl.Str("uWidth\x00"))
+	r.thickColor = gl.GetUniformLocation(r.thickProg, gl.Str("uColor\x00"))
+	r.frame = r.newThick()
+
 	if r.textProg, err = link(textVert, textFrag); err != nil {
 		return nil, err
 	}
@@ -200,14 +216,22 @@ func newRenderer(face *typeface) (*renderer, error) {
 	return r, nil
 }
 
+// begin takes the size and empties the scratch buffers. It deliberately does
+// not clear the screen: with the glow on, the base layer is already down by
+// the time this is called, and clearing would wipe it.
 func (r *renderer) begin(w, h int) {
 	r.w, r.h = w, h
 	gl.Viewport(0, 0, int32(w), int32(h))
-	gl.ClearColor(0, 0, 0, 1)
-	gl.Clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
 	r.verts = r.verts[:0]
 	r.tpos = r.tpos[:0]
 	r.tuv = r.tuv[:0]
+}
+
+// clear wipes the screen, for when there is no glow to lay down first.
+func (r *renderer) clear() {
+	gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
+	gl.ClearColor(0, 0, 0, 1)
+	gl.Clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
 }
 
 func (r *renderer) line(a, b vec3) {
@@ -407,13 +431,11 @@ func (r *renderer) setStatic(v []float32) {
 	gl.BufferData(gl.ARRAY_BUFFER, len(v)*4, gl.Ptr(v), gl.STATIC_DRAW)
 }
 
-// buildStatic gathers everything fixed in the world: the circles, the cubes
-// standing for files, and the lines joining a folder to its subfolders.
+// buildStatic gathers the fixed detail: the cubes standing for files. The
+// circles and the lines between folders are the frame, and go to their own
+// buffer so they can carry width and light.
 func (r *renderer) buildStatic(s *scene, c *config) {
 	r.verts = r.verts[:0]
-	for _, d := range s.discs {
-		r.ring(d.centre, d.radius)
-	}
 	for _, d := range s.discs {
 		for _, m := range d.marks {
 			if m.kind == markFile {
@@ -421,11 +443,13 @@ func (r *renderer) buildStatic(s *scene, c *config) {
 			}
 		}
 	}
-	for _, dp := range s.drops {
-		r.line(dp[0], dp[1])
-	}
 	r.setStatic(r.verts)
 	r.verts = r.verts[:0]
+}
+
+// buildFrame uploads the circles and the vertical lines as widened geometry.
+func (r *renderer) buildFrame(s *scene) {
+	r.frame.upload(frameLines(s, r))
 }
 
 func (r *renderer) drawStatic(mvp mat4, c rgba) {

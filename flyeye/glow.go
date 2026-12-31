@@ -1,0 +1,187 @@
+// The glow.
+//
+// The frame of the drawing is rendered once more into a small offscreen
+// buffer, blurred in two passes, and laid down as the base layer before any
+// sharp geometry goes on top. Blurring at half resolution is both cheaper and
+// softer: the same nine taps reach twice as far across the picture.
+package main
+
+import (
+	"fmt"
+
+	"github.com/go-gl/gl/v3.3-core/gl"
+)
+
+const quadVert = `#version 330 core
+layout(location = 0) in vec2 aPos;
+out vec2 vUV;
+void main() {
+	vUV = aPos * 0.5 + 0.5;
+	gl_Position = vec4(aPos, 0.0, 1.0);
+}
+` + "\x00"
+
+const blurFrag = `#version 330 core
+in vec2 vUV;
+uniform sampler2D uTex;
+uniform vec2 uStep;
+out vec4 fragColor;
+void main() {
+	// a nine tap gaussian, separable: this runs once across and once down
+	float w[5] = float[](0.2270270270, 0.1945945946, 0.1216216216,
+	                     0.0540540541, 0.0162162162);
+	vec4 c = texture(uTex, vUV) * w[0];
+	for (int i = 1; i < 5; i++) {
+		c += texture(uTex, vUV + uStep * float(i)) * w[i];
+		c += texture(uTex, vUV - uStep * float(i)) * w[i];
+	}
+	fragColor = c;
+}
+` + "\x00"
+
+const compFrag = `#version 330 core
+in vec2 vUV;
+uniform sampler2D uTex;
+uniform float uStrength;
+out vec4 fragColor;
+void main() {
+	fragColor = vec4(texture(uTex, vUV).rgb * uStrength, 1.0);
+}
+` + "\x00"
+
+type glow struct {
+	fbo  [2]uint32
+	tex  [2]uint32
+	w, h int32
+
+	quadVAO, quadVBO uint32
+	blurProg         uint32
+	blurTex, blurStp int32
+	compProg         uint32
+	compTex, compStr int32
+}
+
+const glowDivisor = 2 // the glow is worked out at half the window's size
+
+func newGlow() (*glow, error) {
+	g := &glow{}
+
+	var err error
+	if g.blurProg, err = link(quadVert, blurFrag); err != nil {
+		return nil, fmt.Errorf("blur: %w", err)
+	}
+	gl.UseProgram(g.blurProg)
+	g.blurTex = gl.GetUniformLocation(g.blurProg, gl.Str("uTex\x00"))
+	g.blurStp = gl.GetUniformLocation(g.blurProg, gl.Str("uStep\x00"))
+	gl.Uniform1i(g.blurTex, 0)
+
+	if g.compProg, err = link(quadVert, compFrag); err != nil {
+		return nil, fmt.Errorf("composite: %w", err)
+	}
+	gl.UseProgram(g.compProg)
+	g.compTex = gl.GetUniformLocation(g.compProg, gl.Str("uTex\x00"))
+	g.compStr = gl.GetUniformLocation(g.compProg, gl.Str("uStrength\x00"))
+	gl.Uniform1i(g.compTex, 0)
+
+	// one triangle strip covering the screen, in clip space already
+	quad := []float32{-1, -1, 1, -1, -1, 1, 1, 1}
+	gl.GenVertexArrays(1, &g.quadVAO)
+	gl.BindVertexArray(g.quadVAO)
+	gl.GenBuffers(1, &g.quadVBO)
+	gl.BindBuffer(gl.ARRAY_BUFFER, g.quadVBO)
+	gl.BufferData(gl.ARRAY_BUFFER, len(quad)*4, gl.Ptr(quad), gl.STATIC_DRAW)
+	gl.EnableVertexAttribArray(0)
+	gl.VertexAttribPointer(0, 2, gl.FLOAT, false, 0, nil)
+
+	gl.GenFramebuffers(2, &g.fbo[0])
+	gl.GenTextures(2, &g.tex[0])
+	return g, nil
+}
+
+// resize rebuilds the buffers when the window changes. It does nothing if the
+// size is already right, so it is safe to call every frame.
+func (g *glow) resize(w, h int) error {
+	nw, nh := int32(w/glowDivisor), int32(h/glowDivisor)
+	if nw < 1 {
+		nw = 1
+	}
+	if nh < 1 {
+		nh = 1
+	}
+	if nw == g.w && nh == g.h {
+		return nil
+	}
+	g.w, g.h = nw, nh
+
+	for i := 0; i < 2; i++ {
+		gl.BindTexture(gl.TEXTURE_2D, g.tex[i])
+		gl.TexImage2D(gl.TEXTURE_2D, 0, gl.RGBA, nw, nh, 0,
+			gl.RGBA, gl.UNSIGNED_BYTE, nil)
+		gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+		gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+		// clamping matters: without it the blur wraps light round the edges
+		gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+		gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+
+		gl.BindFramebuffer(gl.FRAMEBUFFER, g.fbo[i])
+		gl.FramebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0,
+			gl.TEXTURE_2D, g.tex[i], 0)
+		if st := gl.CheckFramebufferStatus(gl.FRAMEBUFFER); st != gl.FRAMEBUFFER_COMPLETE {
+			gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
+			return fmt.Errorf("glow buffer %d is not usable (0x%x)", i, st)
+		}
+	}
+	gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
+	return nil
+}
+
+// begin points drawing at the glow buffer and clears it.
+func (g *glow) begin() {
+	gl.BindFramebuffer(gl.FRAMEBUFFER, g.fbo[0])
+	gl.Viewport(0, 0, g.w, g.h)
+	gl.ClearColor(0, 0, 0, 1)
+	gl.Clear(gl.COLOR_BUFFER_BIT)
+	gl.Disable(gl.DEPTH_TEST) // the glow has no depth of its own
+}
+
+// blur runs the two passes, radius in texels of the small buffer, and leaves
+// the result in tex[0]. More than one round widens it further.
+func (g *glow) blur(rounds int, radius float32) {
+	gl.UseProgram(g.blurProg)
+	gl.BindVertexArray(g.quadVAO)
+	gl.ActiveTexture(gl.TEXTURE0)
+	if rounds < 1 {
+		rounds = 1
+	}
+	for i := 0; i < rounds; i++ {
+		// across, into 1
+		gl.BindFramebuffer(gl.FRAMEBUFFER, g.fbo[1])
+		gl.BindTexture(gl.TEXTURE_2D, g.tex[0])
+		gl.Uniform2f(g.blurStp, radius/float32(g.w), 0)
+		gl.DrawArrays(gl.TRIANGLE_STRIP, 0, 4)
+		// and down, back into 0
+		gl.BindFramebuffer(gl.FRAMEBUFFER, g.fbo[0])
+		gl.BindTexture(gl.TEXTURE_2D, g.tex[1])
+		gl.Uniform2f(g.blurStp, 0, radius/float32(g.h))
+		gl.DrawArrays(gl.TRIANGLE_STRIP, 0, 4)
+	}
+}
+
+// composite lays the blurred frame down on the window as the base layer, then
+// hands drawing back with depth testing on and the buffer cleared of depth.
+func (g *glow) composite(w, h int, strength float32) {
+	gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
+	gl.Viewport(0, 0, int32(w), int32(h))
+	gl.ClearColor(0, 0, 0, 1)
+	gl.Clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+
+	gl.UseProgram(g.compProg)
+	gl.BindVertexArray(g.quadVAO)
+	gl.ActiveTexture(gl.TEXTURE0)
+	gl.BindTexture(gl.TEXTURE_2D, g.tex[0])
+	gl.Uniform1f(g.compStr, strength)
+	gl.DrawArrays(gl.TRIANGLE_STRIP, 0, 4)
+
+	gl.Enable(gl.DEPTH_TEST)
+	gl.Clear(gl.DEPTH_BUFFER_BIT)
+}

@@ -58,6 +58,10 @@ func main() {
 	pilot := flag.Bool("pilot", d.Pilot, "the fly drives the camera")
 	glideFor := flag.Float64("glide", d.Glide, "seconds to ease from one perch to the next")
 	eggR := flag.Float64("egg", d.Egg, "radius of one egg")
+	lineW := flag.Float64("line-width", d.LineWidth, "pixels across for the circles and the lines down")
+	glowStr := flag.Float64("glow", d.Glow, "how much of the blurred frame is laid underneath")
+	blurPx := flag.Float64("blur", d.Blur, "texels per blur tap")
+	rounds := flag.Float64("rounds", d.Rounds, "how many times the blur is run")
 	lift := flag.Float64("lift", d.Lift, "how far above the circle its contents sit")
 	cube := flag.Float64("cube", d.Cube, "side of the cube standing for a file")
 	tri := flag.Float64("tri", d.Tri, "size of the triangle standing for a subfolder")
@@ -75,6 +79,7 @@ func main() {
 		"area": byArea, "pilot": pilot, "glide": glideFor,
 		"lift": lift, "cube": cube, "tri": tri,
 		"file-text": fileText, "step": step, "egg": eggR,
+		"line-width": lineW, "glow": glowStr, "blur": blurPx, "rounds": rounds,
 	})
 	if found {
 		fmt.Fprintf(os.Stderr, "# settings from %s\n", *confPath)
@@ -257,10 +262,16 @@ func main() {
 	}
 	r.buildStatic(sc, &cfg)
 	r.buildEggs(sc, &cfg)
+	r.buildFrame(sc)
+
+	gw, err := newGlow()
+	if err != nil {
+		die(err)
+	}
 
 	var g glide
 	eggVer := 0
-	warned := false
+	warned, glowWarned := false, false
 	last := glfw.GetTime()
 	for !win.ShouldClose() {
 		now := glfw.GetTime()
@@ -275,6 +286,7 @@ func main() {
 			sc = buildScene(t, cfg, laid)
 			r.buildStatic(sc, &cfg)
 			r.buildEggs(sc, &cfg)
+			r.buildFrame(sc)
 			u.dirty = false
 		}
 
@@ -287,6 +299,7 @@ func main() {
 				sc = buildScene(t, cfg, laid)
 				r.buildStatic(sc, &cfg)
 				r.buildEggs(sc, &cfg)
+				r.buildFrame(sc)
 			}
 		}
 
@@ -321,13 +334,36 @@ func main() {
 		}
 
 		fw, fh := win.GetFramebufferSize() // not the window size, on a retina screen
-		r.begin(fw, fh)
-
 		aspect := float32(1)
 		if fh > 0 {
 			aspect = float32(fw) / float32(fh)
 		}
 		mvp := perspective(float32(cfg.Fov)*math.Pi/180, aspect, 0.1, 10000).mul(cam.view())
+
+		// the frame is drawn once into a small buffer, blurred, and laid
+		// down as the base layer; then everything is drawn sharp on top
+		lit := cfg.Glow > 0
+		if lit {
+			if err := gw.resize(fw, fh); err != nil {
+				if !glowWarned {
+					fmt.Fprintln(os.Stderr, "flyeye:", err, "- carrying on without the glow")
+					glowWarned = true
+				}
+				lit = false
+			}
+		}
+		if lit {
+			gw.begin()
+			r.w, r.h = int(gw.w), int(gw.h)
+			r.drawThick(&r.frame, mvp, white, float32(cfg.LineWidth)/glowDivisor)
+			gw.blur(int(cfg.Rounds), float32(cfg.Blur))
+			gw.composite(fw, fh, float32(cfg.Glow))
+		}
+
+		r.begin(fw, fh)
+		if !lit {
+			r.clear()
+		}
 
 		paint(r, mvp, sc, cam, &cfg, float32(face.line))
 
@@ -348,6 +384,7 @@ func paint(r *renderer, mvp mat4, sc *scene, cam *camera, cfg *config, linePx fl
 	right := cam.right()
 	up := right.cross(cam.forward())
 
+	r.drawThick(&r.frame, mvp, white, float32(cfg.LineWidth))
 	r.drawStatic(mvp, white)
 	r.drawEggs(mvp, white)
 

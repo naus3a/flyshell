@@ -31,6 +31,10 @@ type config struct {
 	Pilot     bool    `json:"pilot"`
 	Glide     float64 `json:"glide"`
 	Egg       float64 `json:"egg"`
+	LineWidth float64 `json:"line_width"`
+	Glow      float64 `json:"glow"`
+	Blur      float64 `json:"blur"`
+	Rounds    float64 `json:"rounds"`
 }
 
 func defaults() config {
@@ -53,6 +57,10 @@ func defaults() config {
 		Pilot:     true, // she flies it; navigation takes the controls back
 		Glide:     0.5,  // seconds to ease from one perch to the next
 		Egg:       0.35, // radius of one egg
+		LineWidth: 2.5,  // pixels across, for the circles and the lines down
+		Glow:      0.75, // how much of the blurred frame is laid underneath
+		Blur:      2.0,  // texels per tap, in the half size glow buffer
+		Rounds:    2,    // how many times the two blur passes are run
 	}
 }
 
@@ -122,6 +130,14 @@ func (c *config) fromFlags(set map[string]any) {
 				c.Glide = *v
 			case "egg":
 				c.Egg = *v
+			case "line-width":
+				c.LineWidth = *v
+			case "glow":
+				c.Glow = *v
+			case "blur":
+				c.Blur = *v
+			case "rounds":
+				c.Rounds = *v
 			}
 		case *bool:
 			switch f.Name {
