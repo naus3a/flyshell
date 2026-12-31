@@ -29,6 +29,7 @@ type config struct {
 	FileText  float64 `json:"file_text"`
 	Step      float64 `json:"step"`
 	Pilot     bool    `json:"pilot"`
+	Glide     float64 `json:"glide"`
 }
 
 func defaults() config {
@@ -49,6 +50,7 @@ func defaults() config {
 		FileText:  1.1,
 		Step:      3,
 		Pilot:     true, // she flies it; navigation takes the controls back
+		Glide:     0.5,  // seconds to ease from one perch to the next
 	}
 }
 
@@ -114,6 +116,8 @@ func (c *config) fromFlags(set map[string]any) {
 				c.FileText = *v
 			case "step":
 				c.Step = *v
+			case "glide":
+				c.Glide = *v
 			}
 		case *bool:
 			switch f.Name {

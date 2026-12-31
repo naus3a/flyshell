@@ -56,6 +56,7 @@ func main() {
 	jitter := flag.Float64("jitter", d.Jitter, "how far a folder may wander off its cell, 0 to 1")
 	byArea := flag.Bool("area", d.Area, "count sets the area instead of the radius")
 	pilot := flag.Bool("pilot", d.Pilot, "the fly drives the camera")
+	glideFor := flag.Float64("glide", d.Glide, "seconds to ease from one perch to the next")
 	lift := flag.Float64("lift", d.Lift, "how far above the circle its contents sit")
 	cube := flag.Float64("cube", d.Cube, "side of the cube standing for a file")
 	tri := flag.Float64("tri", d.Tri, "size of the triangle standing for a subfolder")
@@ -70,7 +71,8 @@ func main() {
 	cfg.fromFlags(map[string]any{
 		"nav": nav, "speed": speed, "look": sens, "fov": fov, "text": textH,
 		"min-radius": minR, "per-elem": perElem, "pad": pad, "jitter": jitter,
-		"area": byArea, "pilot": pilot, "lift": lift, "cube": cube, "tri": tri,
+		"area": byArea, "pilot": pilot, "glide": glideFor,
+		"lift": lift, "cube": cube, "tri": tri,
 		"file-text": fileText, "step": step,
 	})
 	if found {
@@ -242,6 +244,7 @@ func main() {
 	}
 	r.buildStatic(sc, &cfg)
 
+	var g glide
 	warned := false
 	last := glfw.GetTime()
 	for !win.ShouldClose() {
@@ -263,17 +266,20 @@ func main() {
 		cam.sens = float32(cfg.Look)
 		switch {
 		case cfg.Nav:
-			// the controls are taken back: she stops driving
+			// the controls are taken back: she stops driving, and the move
+			// she was making is forgotten so it cannot snap back later
+			g.clear()
 			if !u.editing() {
 				cam.step(win, dt)
 			}
 		case cfg.Pilot && fly != nil:
 			v := fly.snapshot()
 			if eye, target, ok := perchFor(sc, v.place, v.facing, float32(cfg.Lift)); ok {
-				cam.pos = eye
-				cam.aimAt(target)
+				want := camera{pos: eye}
+				want.aimAt(target)
+				g.retarget(cam, want.pos, want.yaw, want.pitch, float32(cfg.Glide))
 			} else {
-				cam.pos, cam.yaw, cam.pitch = home.pos, home.yaw, home.pitch
+				g.retarget(cam, home.pos, home.yaw, home.pitch, float32(cfg.Glide))
 				// the two roots disagreeing is the likely cause, and silence
 				// would make it look like she simply is not moving
 				if v.place != "" && v.place != t.root.path && !warned {
@@ -283,6 +289,7 @@ func main() {
 					warned = true
 				}
 			}
+			g.step(cam, float32(dt))
 		}
 
 		fw, fh := win.GetFramebufferSize() // not the window size, on a retina screen

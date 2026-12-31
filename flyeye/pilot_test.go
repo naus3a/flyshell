@@ -237,3 +237,186 @@ func TestPilotFromATickStream(t *testing.T) {
 		t.Fatal("the camera is not looking at what she is facing")
 	}
 }
+
+// ---- easing ----
+
+func TestEaseEndpointsAndShape(t *testing.T) {
+	if ease(0) != 0 || ease(1) != 1 {
+		t.Fatalf("ease does not start at 0 and end at 1: %v, %v", ease(0), ease(1))
+	}
+	if ease(-5) != 0 || ease(9) != 1 {
+		t.Fatal("ease is not clamped outside 0..1")
+	}
+	if !near(ease(0.5), 0.5) {
+		t.Fatalf("ease(0.5) = %v, want 0.5", ease(0.5))
+	}
+	// it must never overshoot, and never go backwards
+	prev := float32(-1)
+	for i := 0; i <= 100; i++ {
+		u := float32(i) / 100
+		e := ease(u)
+		if e < 0 || e > 1 {
+			t.Fatalf("ease(%v) = %v, outside 0..1", u, e)
+		}
+		if e < prev {
+			t.Fatalf("ease went backwards at %v", u)
+		}
+		prev = e
+	}
+	// slow at both ends is the whole point: the first and last tenth must
+	// cover less ground than the middle tenth
+	first := ease(0.1) - ease(0)
+	middle := ease(0.55) - ease(0.45)
+	lastBit := ease(1) - ease(0.9)
+	if first >= middle || lastBit >= middle {
+		t.Fatalf("not eased: ends %v and %v against middle %v", first, lastBit, middle)
+	}
+	if !near(first, lastBit) {
+		t.Fatalf("not symmetric: %v in, %v out", first, lastBit)
+	}
+}
+
+func TestWrapNearTakesTheShortWay(t *testing.T) {
+	const deg = math.Pi / 180
+	for _, tc := range []struct{ ref, target, wantDelta float32 }{
+		{170 * deg, -170 * deg, 20 * deg},  // across the back
+		{-170 * deg, 170 * deg, -20 * deg}, // and the other way
+		{0, 10 * deg, 10 * deg},
+		{0, 350 * deg, -10 * deg},
+		{0, math.Pi, math.Pi},
+	} {
+		got := wrapNear(tc.target, tc.ref) - tc.ref
+		if math.Abs(float64(got-tc.wantDelta)) > 1e-5 {
+			t.Fatalf("from %.0f to %.0f turned %.1f degrees, want %.1f",
+				tc.ref/deg, tc.target/deg, got/deg, tc.wantDelta/deg)
+		}
+		if math.Abs(float64(got)) > math.Pi+1e-6 {
+			t.Fatalf("turned %.1f degrees, more than half a circle", got/deg)
+		}
+		// and it must still name the same direction
+		if d := math.Mod(math.Abs(float64(wrapNear(tc.target, tc.ref)-tc.target)), 2*math.Pi); d > 1e-5 && math.Abs(d-2*math.Pi) > 1e-5 {
+			t.Fatalf("wrapNear changed the angle, not just its winding")
+		}
+	}
+}
+
+func TestGlideLandsExactly(t *testing.T) {
+	cam := &camera{pos: vec3{0, 0, 0}, yaw: 0, pitch: 0}
+	var g glide
+	to := vec3{10, 5, -20}
+	g.retarget(cam, to, 1.2, -0.3, 0.5)
+
+	// part way there it is between the two, not at either
+	g.step(cam, 0.25)
+	if cam.pos == (vec3{0, 0, 0}) || cam.pos == to {
+		t.Fatalf("half way through the camera is at %+v", cam.pos)
+	}
+	if g.done() {
+		t.Fatal("the move reports finished half way through")
+	}
+
+	// and it finishes exactly on the mark, not near it
+	for i := 0; i < 100; i++ {
+		g.step(cam, 0.05)
+	}
+	if cam.pos != to {
+		t.Fatalf("landed at %+v, want %+v", cam.pos, to)
+	}
+	if !near(cam.yaw, 1.2) || !near(cam.pitch, -0.3) {
+		t.Fatalf("landed facing %v / %v, want 1.2 / -0.3", cam.yaw, cam.pitch)
+	}
+	if !g.done() {
+		t.Fatal("the move does not report finished")
+	}
+}
+
+func TestGlideTakesTheShortWayRound(t *testing.T) {
+	const deg = math.Pi / 180
+	cam := &camera{yaw: 170 * deg}
+	var g glide
+	g.retarget(cam, cam.pos, -170*deg, 0, 0.5)
+
+	// every step of the way it must stay on the near side; it must not sweep
+	// back through zero
+	for i := 0; i < 10; i++ {
+		g.step(cam, 0.05)
+		if cam.yaw < 165*deg {
+			t.Fatalf("after %d steps yaw is %.1f degrees: it went the long way",
+				i+1, cam.yaw/deg)
+		}
+	}
+}
+
+// A new destination mid-move continues from where it has got to.
+func TestRetargetMidMoveDoesNotSnapBack(t *testing.T) {
+	cam := &camera{}
+	var g glide
+	g.retarget(cam, vec3{100, 0, 0}, 0, 0, 0.5)
+	g.step(cam, 0.25)
+	midway := cam.pos
+
+	g.retarget(cam, vec3{0, 100, 0}, 0, 0, 0.5)
+	if g.fromPos != midway {
+		t.Fatalf("the new move starts from %+v, want where it had got to, %+v",
+			g.fromPos, midway)
+	}
+	// one small step must not jump away from where it was
+	g.step(cam, 0.01)
+	if d := cam.pos.sub(midway); d.dot(d) > 1 {
+		t.Fatalf("the camera jumped on retarget: %+v to %+v", midway, cam.pos)
+	}
+}
+
+// Asking for the perch it is already heading to must not restart the move,
+// which is what happens on every frame she holds still.
+func TestRetargetToTheSamePlaceIsIgnored(t *testing.T) {
+	cam := &camera{}
+	var g glide
+	to := vec3{3, 4, 5}
+	g.retarget(cam, to, 0.7, -0.1, 0.5)
+	g.step(cam, 0.2)
+	at := cam.pos
+
+	for i := 0; i < 5; i++ {
+		g.retarget(cam, to, 0.7, -0.1, 0.5) // same perch, over and over
+	}
+	if g.fromPos != (vec3{}) || g.t == 0 {
+		t.Fatal("asking for the same perch restarted the move")
+	}
+	g.step(cam, 0.0001)
+	if d := cam.pos.sub(at); d.dot(d) > 0.01 {
+		t.Fatal("the camera moved when nothing changed")
+	}
+}
+
+func TestGlideOfZeroSnaps(t *testing.T) {
+	cam := &camera{}
+	var g glide
+	to := vec3{1, 2, 3}
+	g.retarget(cam, to, 0.5, 0.25, 0)
+	g.step(cam, 0.016)
+	if cam.pos != to || !near(cam.yaw, 0.5) || !near(cam.pitch, 0.25) {
+		t.Fatalf("a glide of zero did not snap: %+v", cam.pos)
+	}
+}
+
+// Taking the controls by hand and giving them back must not rewind.
+func TestClearedGlideStartsFromWhereYouLeftIt(t *testing.T) {
+	cam := &camera{}
+	var g glide
+	to := vec3{50, 0, 0}
+	g.retarget(cam, to, 0, 0, 0.5)
+	g.step(cam, 0.25)
+
+	g.clear() // navigation switched on
+	cam.pos = vec3{-9, 9, -9}
+	g.step(cam, 10) // must do nothing at all
+	if cam.pos != (vec3{-9, 9, -9}) {
+		t.Fatalf("a cleared move still drove the camera to %+v", cam.pos)
+	}
+
+	g.retarget(cam, to, 0, 0, 0.5) // navigation switched off again
+	if g.fromPos != (vec3{-9, 9, -9}) {
+		t.Fatalf("the move resumed from %+v, not from where it was left", g.fromPos)
+	}
+}

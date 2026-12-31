@@ -159,3 +159,88 @@ func (c *camera) aimAt(target vec3) {
 	c.yaw = float32(math.Atan2(float64(-n.x), float64(-n.z)))
 	c.pitch = float32(math.Asin(float64(n.y)))
 }
+
+// ---- easing from one perch to the next ----
+
+// wrapNear returns the angle equal to target that is nearest ref, so that
+// interpolating from ref to it takes the short way round. Without this a turn
+// from +170 to -170 degrees goes 340 degrees the wrong way.
+func wrapNear(target, ref float32) float32 {
+	d := target - ref
+	for d > math.Pi {
+		d -= 2 * math.Pi
+	}
+	for d < -math.Pi {
+		d += 2 * math.Pi
+	}
+	return ref + d
+}
+
+// ease is the cubic 3t^2 - 2t^3: zero speed at both ends, so a move starts
+// and stops rather than switching on and off.
+func ease(u float32) float32 {
+	switch {
+	case u <= 0:
+		return 0
+	case u >= 1:
+		return 1
+	}
+	return u * u * (3 - 2*u)
+}
+
+// glide carries the camera from wherever it is to wherever she has gone.
+//
+// Position and the two angles are eased separately. There is no third angle
+// to worry about: Y stays up, so this is a turret with two degrees of
+// freedom, and interpolating the two independently keeps it upright for the
+// whole move. A quaternion path between two upright orientations would roll
+// in the middle and unroll at the end.
+type glide struct {
+	fromPos, toPos     vec3
+	fromYaw, toYaw     float32
+	fromPitch, toPitch float32
+	wantYaw            float32 // as asked for, before wrapping, for comparing
+	t, dur             float32
+	set                bool
+}
+
+// retarget aims at a new perch, starting from wherever the camera is now, so
+// a change part way through a move continues from the middle of it rather
+// than snapping back. Asking for the perch it is already heading to does
+// nothing, which is the ordinary case every frame she holds still.
+func (g *glide) retarget(cam *camera, pos vec3, yaw, pitch, dur float32) {
+	if g.set && g.toPos == pos && g.wantYaw == yaw && g.toPitch == pitch {
+		return
+	}
+	g.fromPos, g.fromYaw, g.fromPitch = cam.pos, cam.yaw, cam.pitch
+	g.toPos, g.toPitch = pos, pitch
+	g.wantYaw = yaw
+	g.toYaw = wrapNear(yaw, cam.yaw)
+	g.t, g.dur, g.set = 0, dur, true
+}
+
+// clear forgets where it was going, so the next retarget starts fresh. Used
+// when the controls are taken back by hand.
+func (g *glide) clear() { g.set = false }
+
+func (g *glide) done() bool { return !g.set || g.dur <= 0 || g.t >= g.dur }
+
+// step advances the move by one frame.
+func (g *glide) step(cam *camera, dt float32) {
+	if !g.set {
+		return
+	}
+	if g.dur <= 0 { // no time to take: be there
+		cam.pos, cam.yaw, cam.pitch = g.toPos, g.toYaw, g.toPitch
+		return
+	}
+	g.t += dt
+	e := ease(g.t / g.dur)
+	cam.pos = vec3{
+		g.fromPos.x + (g.toPos.x-g.fromPos.x)*e,
+		g.fromPos.y + (g.toPos.y-g.fromPos.y)*e,
+		g.fromPos.z + (g.toPos.z-g.fromPos.z)*e,
+	}
+	cam.yaw = g.fromYaw + (g.toYaw-g.fromYaw)*e
+	cam.pitch = g.fromPitch + (g.toPitch-g.fromPitch)*e
+}
