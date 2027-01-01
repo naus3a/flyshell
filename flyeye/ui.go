@@ -62,11 +62,20 @@ func newUI(c *config, path string) *ui {
 			{name: "jitter", kind: kFloat, f: &c.Jitter, layout: true},
 			{name: "area", kind: kBool, b: &c.Area, layout: true},
 			{name: "lift", kind: kFloat, f: &c.Lift, layout: true},
-			{name: "cube", kind: kFloat, f: &c.Cube, layout: true},
-			{name: "triangle", kind: kFloat, f: &c.Tri},
+			{name: "triangle", kind: kFloat, f: &c.Tri, layout: true},
 			{name: "file text", kind: kFloat, f: &c.FileText},
 			{name: "step", kind: kFloat, f: &c.Step, layout: true},
 			{name: "egg", kind: kFloat, f: &c.Egg, layout: true},
+			{name: "tree view", kind: kFloat, f: &c.Tree},
+			{name: "log", kind: kFloat, f: &c.Log},
+			{name: "line gap", kind: kFloat, f: &c.Gap, layout: true},
+			{name: "line width", kind: kFloat, f: &c.LineWidth},
+			{name: "fog", kind: kFloat, f: &c.Fog},
+			{name: "background", kind: kFloat, f: &c.Bg},
+			{name: "bg spread", kind: kFloat, f: &c.BgSpread},
+			{name: "glow", kind: kFloat, f: &c.Glow},
+			{name: "blur", kind: kFloat, f: &c.Blur},
+			{name: "blur rounds", kind: kFloat, f: &c.Rounds},
 		},
 	}
 }
@@ -219,6 +228,7 @@ func (u *ui) draw(r *renderer, w, h float32) {
 	if !u.open {
 		return
 	}
+	r.use(float64(u.px))
 	m := ortho(w, h)
 	s := u.px / float32(r.face.line) // atlas pixels to panel pixels
 

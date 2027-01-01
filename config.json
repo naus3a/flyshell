@@ -10,8 +10,20 @@
 	"jitter": 0.6,
 	"area": false,
 	"lift": 1.2,
-	"cube": 0.9,
 	"tri": 1.1,
 	"file_text": 0.5,
-	"step": 3
+	"step": 3,
+	"pilot": true,
+	"glide": 0.5,
+	"egg": 0.35,
+	"line_width": 5,
+	"glow": 3,
+	"blur": 2,
+	"rounds": 2,
+	"gap": 1,
+	"tree": 25,
+	"log": 25,
+	"bg": 1.2,
+	"bg_spread": 2.5,
+	"fog": 27
 }

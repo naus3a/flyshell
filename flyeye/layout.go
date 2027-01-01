@@ -87,6 +87,8 @@ type look struct {
 	byArea    float32 // 1 = count sets the area, 0 = count sets the radius
 	lift      float32 // how far the ring stands above its circle
 	step      float32 // how far each disc drops below the one before it
+	tri       float32 // size of a subfolder's triangle, which the line meets
+	gap       float32 // where the line stops above the ".." it arrives at
 }
 
 func lookOf(c config) look {
@@ -97,6 +99,8 @@ func lookOf(c config) look {
 		jitter:    float32(c.Jitter),
 		lift:      float32(c.Lift),
 		step:      float32(c.Step),
+		tri:       float32(c.Tri),
+		gap:       float32(c.Gap),
 	}
 	if c.Area {
 		lk.byArea = 1
@@ -297,10 +301,38 @@ func (s *scene) hang(d *disc, lk look) {
 		// of the new disc
 		level := len(s.discs)
 		y := -lk.step * float32(level)
-		if y > d.centre.y-lk.step { // never above the folder it hangs from
-			y = d.centre.y - lk.step
+
+		// It must sit below the folder it hangs from, and far enough below
+		// that its own ring clears that folder's circle: the ring stands
+		// "lift" above its own plane, so a lift larger than a step would
+		// otherwise put the new folder's ring above the old folder's circle
+		// and leave no downward line to draw at all.
+		need := lk.step
+		if min := lk.lift + lk.step*0.25; min > need {
+			need = min
+		}
+		if top := d.centre.y - need; y > top {
+			y = top
 		}
 		contact := vec3{m.at.x, y + lk.lift, m.at.z}
+
+		// The line joins what can be seen, not the middles of two triangles:
+		// it leaves the parent where it meets that circle, and stops short
+		// of the folder below rather than running into it.
+		//
+		// How short is a matter of taste, so it is a setting. Stopping at
+		// the triangle's point is not enough: the name sits above the point,
+		// and the line would come down straight through the "..".
+		from := vec3{m.at.x, d.centre.y, m.at.z}
+		to := contact.add(vec3{0, lk.gap, 0})
+
+		// A gap wider than the room between the two folders would turn the
+		// line upside down. That is a real possibility, since clearing the
+		// name needs about 1.9 and the room is only step minus lift: keep at
+		// least a fifth of the way down visible whatever is asked for.
+		if lo := from.y - (from.y-contact.y)*0.2; to.y > lo {
+			to.y = lo
+		}
 
 		// and the new disc reaches away from its parent, so that seen from
 		// above the tree opens outward
@@ -317,7 +349,7 @@ func (s *scene) hang(d *disc, lk look) {
 		}
 		s.discs = append(s.discs, child)
 		s.byPath[child.n.path] = child
-		s.drops = append(s.drops, [2]vec3{m.at, contact})
+		s.drops = append(s.drops, [2]vec3{from, to})
 		s.hang(child, lk)
 	}
 }
@@ -362,14 +394,11 @@ func dirsOf(n *node) []*node {
 	return out
 }
 
-// nameGap is how far above a mark its name sits: clear of whatever shape
-// stands there, plus a little air.
+// nameGap is how far above a mark its name sits: clear of the shape standing
+// there, plus a little air. Every mark on a ring is now the same size, so
+// there is one answer.
 func nameGap(m mark, c *config) float32 {
-	size := c.Cube
-	if m.kind != markFile {
-		size = c.Tri
-	}
-	return float32(size/2 + c.FileText*0.7)
+	return float32(c.Tri/2 + c.FileText*0.7)
 }
 
 // ---- the fly at the controls ----

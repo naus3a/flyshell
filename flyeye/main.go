@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"runtime"
 
 	"github.com/go-gl/gl/v3.3-core/gl"
@@ -58,8 +59,17 @@ func main() {
 	pilot := flag.Bool("pilot", d.Pilot, "the fly drives the camera")
 	glideFor := flag.Float64("glide", d.Glide, "seconds to ease from one perch to the next")
 	eggR := flag.Float64("egg", d.Egg, "radius of one egg")
+	lineW := flag.Float64("line-width", d.LineWidth, "pixels across for the circles and the lines down")
+	fog := flag.Float64("fog", d.Fog, "distance at which things are half hidden; 0 for none")
+	bg := flag.Float64("bg", d.Bg, "how much of the ground gradient is laid down; 0 is flat black")
+	bgSpread := flag.Float64("bg-spread", d.BgSpread, "how quickly the ground falls off toward the corners")
+	glowStr := flag.Float64("glow", d.Glow, "how much of the blurred frame is laid underneath")
+	blurPx := flag.Float64("blur", d.Blur, "texels per blur tap")
+	rounds := flag.Float64("rounds", d.Rounds, "how many times the blur is run")
+	gap := flag.Float64("gap", d.Gap, "where the line down stops above the folder it reaches")
+	treePx := flag.Float64("tree", d.Tree, "type size of the tree down the left; 0 hides it")
+	logPx := flag.Float64("log", d.Log, "type size of her log down the right; 0 hides it")
 	lift := flag.Float64("lift", d.Lift, "how far above the circle its contents sit")
-	cube := flag.Float64("cube", d.Cube, "side of the cube standing for a file")
 	tri := flag.Float64("tri", d.Tri, "size of the triangle standing for a subfolder")
 	fileText := flag.Float64("file-text", d.FileText, "world height of a filename")
 	step := flag.Float64("step", d.Step, "how far each folder drops below the one before it")
@@ -73,8 +83,11 @@ func main() {
 		"nav": nav, "speed": speed, "look": sens, "fov": fov, "text": textH,
 		"min-radius": minR, "per-elem": perElem, "pad": pad, "jitter": jitter,
 		"area": byArea, "pilot": pilot, "glide": glideFor,
-		"lift": lift, "cube": cube, "tri": tri,
+		"lift": lift, "tri": tri,
 		"file-text": fileText, "step": step, "egg": eggR,
+		"line-width": lineW, "glow": glowStr, "blur": blurPx, "rounds": rounds,
+		"bg": bg, "bg-spread": bgSpread, "fog": fog,
+		"gap": gap, "tree": treePx, "log": logPx,
 	})
 	if found {
 		fmt.Fprintf(os.Stderr, "# settings from %s\n", *confPath)
@@ -247,20 +260,27 @@ func main() {
 	}
 	fmt.Fprintf(os.Stderr, "# %s\n", gl.GoStr(gl.GetString(gl.VERSION)))
 
-	face, err := newTypeface(*fontName, 32*dpi) // rasterised large, scaled down in use
+	// the world labels are rasterised large, because they are scaled by
+	// distance and there is no one screen size to match
+	worldPx := 32 * dpi
+	r, err := newRenderer(*fontName, worldPx)
 	if err != nil {
 		die(err)
 	}
-	r, err := newRenderer(face)
+	r.buildFrame(sc)
+	r.setSigns(sc)
+	r.setEggs(sc)
+
+	gw, err := newGlow()
 	if err != nil {
 		die(err)
 	}
-	r.buildStatic(sc, &cfg)
-	r.buildEggs(sc, &cfg)
+	tv := newTreeView(t)
+	var lv logView
 
 	var g glide
 	eggVer := 0
-	warned := false
+	warned, glowWarned := false, false
 	last := glfw.GetTime()
 	for !win.ShouldClose() {
 		now := glfw.GetTime()
@@ -273,8 +293,9 @@ func main() {
 		}
 		if u.dirty {
 			sc = buildScene(t, cfg, laid)
-			r.buildStatic(sc, &cfg)
-			r.buildEggs(sc, &cfg)
+			r.buildFrame(sc)
+			r.setSigns(sc)
+			r.setEggs(sc)
 			u.dirty = false
 		}
 
@@ -285,8 +306,20 @@ func main() {
 				eggVer = ver
 				laid = fly.eggCounts()
 				sc = buildScene(t, cfg, laid)
-				r.buildStatic(sc, &cfg)
-				r.buildEggs(sc, &cfg)
+				r.buildFrame(sc)
+				r.setSigns(sc)
+				r.setEggs(sc)
+			}
+		}
+
+		place, facing := "", ""
+		if fly != nil {
+			v := fly.snapshot()
+			place = v.place
+			if m, ok := sc.byPath[place]; ok {
+				if _, found := m.markNamed(v.facing); found && v.facing != ".." {
+					facing = filepath.Join(place, v.facing)
+				}
 			}
 		}
 
@@ -321,15 +354,73 @@ func main() {
 		}
 
 		fw, fh := win.GetFramebufferSize() // not the window size, on a retina screen
-		r.begin(fw, fh)
-
 		aspect := float32(1)
 		if fh > 0 {
 			aspect = float32(fw) / float32(fh)
 		}
 		mvp := perspective(float32(cfg.Fov)*math.Pi/180, aspect, 0.1, 10000).mul(cam.view())
 
-		paint(r, mvp, sc, cam, &cfg, float32(face.line))
+		// the fog is set once a frame and applies to everything in the world.
+		// It is held as one over the half distance so that nought can mean
+		// none, with no test in the shader.
+		r.fog = 0
+		if cfg.Fog > 0 {
+			r.fog = float32(1 / cfg.Fog)
+		}
+
+		// the marks on the rings face the camera, but only their frame does:
+		// where they stand was uploaded when the drawing was built
+		camRight := cam.right()
+		camUp := camRight.cross(cam.forward())
+
+		// the frame is drawn once into a small buffer, blurred, and laid
+		// down as the base layer; then everything is drawn sharp on top
+		lit := cfg.Glow > 0
+		if lit {
+			if err := gw.resize(fw, fh); err != nil {
+				if !glowWarned {
+					fmt.Fprintln(os.Stderr, "flyeye:", err, "- carrying on without the glow")
+					glowWarned = true
+				}
+				lit = false
+			}
+		}
+		if lit {
+			gw.begin()
+			r.w, r.h = int(gw.w), int(gw.h)
+			r.drawThick(&r.frame, mvp, white, float32(cfg.LineWidth)/glowDivisor)
+			r.drawSigns(mvp, white, float32(cfg.LineWidth)/glowDivisor,
+				float32(cfg.Tri), camRight, camUp)
+			r.drawEggs(mvp, white, float32(cfg.LineWidth)/glowDivisor,
+				float32(cfg.Egg), camRight, camUp)
+			gw.blur(int(cfg.Rounds), float32(cfg.Blur))
+		}
+
+		// the ground is laid on the window first, then the glow is added
+		// over it, so the gradient shows through wherever the glow is dark
+		gw.background(fw, fh, float32(cfg.Bg), float32(cfg.BgSpread), aspect)
+		if lit {
+			gw.composite(fw, fh, float32(cfg.Glow))
+		}
+		gw.ready()
+
+		r.begin(fw, fh)
+
+		paint(r, mvp, sc, cam, &cfg, worldPx)
+
+		// the tree and the log are flat on the screen: no distance, no fog
+		r.fog = 0
+		r.overlayOn()
+		tv.follow(int((float32(fh)-float32(cfg.Tree)*2.4)/(float32(cfg.Tree)*1.5)),
+			facing, place)
+		tv.ease(float32(dt))
+		tv.draw(r, float32(fw), float32(fh), float32(cfg.Tree), place, facing)
+		if fly != nil && cfg.Log > 0 {
+			rows := int((float32(fh) - float32(cfg.Log)*2.4) / (float32(cfg.Log) * 1.5))
+			lv.raw = fly.logTail(rows, lv.raw)
+			lv.draw(r, float32(fw), float32(fh), float32(cfg.Log), lv.raw)
+		}
+		r.overlayOff()
 
 		r.overlayOn()
 		u.draw(r, float32(fw), float32(fh))
@@ -344,25 +435,16 @@ func main() {
 //
 // The circles, the cubes and the lines between folders were uploaded once and
 // cost nothing to draw again. Only what has to face the camera is rebuilt.
-func paint(r *renderer, mvp mat4, sc *scene, cam *camera, cfg *config, linePx float32) {
+func paint(r *renderer, mvp mat4, sc *scene, cam *camera, cfg *config, worldPx float64) {
 	right := cam.right()
 	up := right.cross(cam.forward())
 
-	r.drawStatic(mvp, white)
-	r.drawEggs(mvp, white)
+	r.drawThick(&r.frame, mvp, white, float32(cfg.LineWidth))
+	r.drawSigns(mvp, white, float32(cfg.LineWidth), float32(cfg.Tri), right, up)
+	r.drawEggs(mvp, white, float32(cfg.LineWidth), float32(cfg.Egg), right, up)
 
-	// a folder points down into itself; ".." points back up at the one above
-	for _, d := range sc.discs {
-		for _, m := range d.marks {
-			switch m.kind {
-			case markDir:
-				r.triDown(m.at, float32(cfg.Tri), right, up)
-			case markUp:
-				r.triUp(m.at, float32(cfg.Tri), right, up)
-			}
-		}
-	}
-	r.flushLines(mvp, white)
+	r.use(worldPx) // the world's own atlas, before any text is built
+	linePx := float32(r.face.line)
 
 	for _, d := range sc.discs {
 		r.label(d.centre, d.n.name, right, up, float32(cfg.Text)/linePx)

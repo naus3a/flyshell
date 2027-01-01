@@ -17,16 +17,23 @@ import (
 const lineVert = `#version 330 core
 layout(location = 0) in vec3 aPos;
 uniform mat4 uMVP;
+out float vDist;
 void main() {
 	gl_Position = uMVP * vec4(aPos, 1.0);
+	vDist = gl_Position.w;
 }
 ` + "\x00"
 
+// Every program that draws lines or fills shares this, so the fog is written
+// once. vDist is the clip-space w, which for our perspective matrix is the
+// distance along the view axis: the depth is already there to be read.
 const lineFrag = `#version 330 core
+in float vDist;
 uniform vec4 uColor;
+uniform float uFog;
 out vec4 fragColor;
 void main() {
-	fragColor = uColor;
+	fragColor = vec4(uColor.rgb, uColor.a * exp2(-vDist * uFog));
 }
 ` + "\x00"
 
@@ -35,20 +42,25 @@ layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec2 aUV;
 uniform mat4 uMVP;
 out vec2 vUV;
+out float vDist;
 void main() {
 	vUV = aUV;
 	gl_Position = uMVP * vec4(aPos, 1.0);
+	vDist = gl_Position.w;
 }
 ` + "\x00"
 
 const textFrag = `#version 330 core
 in vec2 vUV;
+in float vDist;
 uniform vec4 uColor;
+uniform float uFog;
 uniform sampler2D uTex;
 out vec4 fragColor;
 void main() {
 	// the atlas holds coverage, which becomes alpha: no shading anywhere
-	fragColor = vec4(uColor.rgb, uColor.a * texture(uTex, vUV).r);
+	fragColor = vec4(uColor.rgb,
+		uColor.a * texture(uTex, vUV).r * exp2(-vDist * uFog));
 }
 ` + "\x00"
 
@@ -58,29 +70,71 @@ var (
 	white = rgba{0.92, 0.92, 0.92, 1}
 	dim   = rgba{0.38, 0.38, 0.38, 1}
 	red   = rgba{0.85, 0.12, 0.12, 1}
+	// the sage of the synapse log in pocketfly, #a3b18a: close to a tinted
+	// grey, so it sits in the palette without becoming a second accent
+	sage = rgba{0.639, 0.694, 0.541, 1}
+	// Dracula purple, #bd93f9: the other accent from pocketfly, kept here for
+	// the one folder and the one file she is attending to right now
+	dracula = rgba{0.741, 0.576, 0.976, 1}
+	// between dim and white, for the tail of a log line: present, but not
+	// competing with the verb in front of it
+	fade = rgba{0.62, 0.62, 0.62, 1}
 )
 
 type renderer struct {
-	lineProg, lineVAO, lineVBO uint32
-	lineMVP, lineColor         int32
-	verts                      []float32 // x,y,z
+	lineProg, lineVAO, lineVBO  uint32
+	lineMVP, lineColor, lineFog int32
+	verts                       []float32 // x,y,z
 
-	textProg, textVAO           uint32
-	textPosVBO, textUVVBO, tex  uint32
-	textMVP, textColor, textTex int32
-	tpos                        []float32 // x,y,z
-	tuv                         []float32 // u,v
+	textProg, textVAO                    uint32
+	textPosVBO, textUVVBO, tex           uint32
+	textMVP, textColor, textTex, textFog int32
+	tpos                                 []float32 // x,y,z
+	tuv                                  []float32 // u,v
 
 	// the rings, the cubes and the vertical lines never move: they are
 	// uploaded once and drawn with no work on the processor at all. Only the
 	// camera-facing parts are rebuilt per frame.
-	staticVAO, staticVBO uint32
-	staticN              int32
-	eggVAO, eggVBO       uint32
-	eggN                 int32
+	eggVAO, eggVBO uint32
+	eggN           int32
+
+	// the structure of the drawing, carried as triangles so it can have
+	// width, and drawn again into the glow buffer
+	thickProg                                            uint32
+	thickMVP, thickRes, thickWidth, thickColor, thickFog int32
+	frame                                                thickBuf
+
+	signProg                              uint32
+	signMVP, signRes, signWidth, signSize int32
+	signRight, signUp, signColor, signFog int32
+	signFolder, signBack, signFile        signBuf
+	eggRing                               signBuf
+
+	fillProg                              uint32
+	fillMVP, fillSize                     int32
+	fillRight, fillUp, fillColor, fillFog int32
+	eggDisc                               fillBuf
+
+	// One atlas per type size. Text drawn on the screen at a fixed size is
+	// rasterised at exactly that size, so a texel is a pixel and the glyphs
+	// are as sharp as the face allows. Scaling one big atlas down to 12px,
+	// which is what this used to do, is soft whatever font is loaded.
+	fontName string
+	atlases  map[int]*atlas
+	bad      map[int]bool // sizes that would not rasterise, so they are not retried
+
+	// 1 / the distance at which things are half hidden, or 0 for none. The
+	// panels set this to zero before they draw: they are flat on the screen,
+	// where there is no distance to fade over.
+	fog float32
 
 	face *typeface
 	w, h int
+}
+
+type atlas struct {
+	face *typeface
+	tex  uint32
 }
 
 func compile(src string, kind uint32) (uint32, error) {
@@ -130,8 +184,12 @@ func link(vertSrc, fragSrc string) (uint32, error) {
 	return p, nil
 }
 
-func newRenderer(face *typeface) (*renderer, error) {
-	r := &renderer{face: face}
+func newRenderer(fontName string, worldPx float64) (*renderer, error) {
+	r := &renderer{
+		fontName: fontName,
+		atlases:  map[int]*atlas{},
+		bad:      map[int]bool{},
+	}
 
 	var err error
 	if r.lineProg, err = link(lineVert, lineFrag); err != nil {
@@ -146,6 +204,7 @@ func newRenderer(face *typeface) (*renderer, error) {
 	gl.UseProgram(r.lineProg)
 	r.lineMVP = gl.GetUniformLocation(r.lineProg, gl.Str("uMVP\x00"))
 	r.lineColor = gl.GetUniformLocation(r.lineProg, gl.Str("uColor\x00"))
+	r.lineFog = gl.GetUniformLocation(r.lineProg, gl.Str("uFog\x00"))
 
 	gl.GenVertexArrays(1, &r.eggVAO)
 	gl.BindVertexArray(r.eggVAO)
@@ -154,12 +213,52 @@ func newRenderer(face *typeface) (*renderer, error) {
 	gl.EnableVertexAttribArray(0)
 	gl.VertexAttribPointer(0, 3, gl.FLOAT, false, 0, nil)
 
-	gl.GenVertexArrays(1, &r.staticVAO)
-	gl.BindVertexArray(r.staticVAO)
-	gl.GenBuffers(1, &r.staticVBO)
-	gl.BindBuffer(gl.ARRAY_BUFFER, r.staticVBO)
-	gl.EnableVertexAttribArray(0)
-	gl.VertexAttribPointer(0, 3, gl.FLOAT, false, 0, nil)
+	if r.thickProg, err = link(thickVert, lineFrag); err != nil {
+		return nil, err
+	}
+	gl.UseProgram(r.thickProg)
+	r.thickMVP = gl.GetUniformLocation(r.thickProg, gl.Str("uMVP\x00"))
+	r.thickRes = gl.GetUniformLocation(r.thickProg, gl.Str("uRes\x00"))
+	r.thickWidth = gl.GetUniformLocation(r.thickProg, gl.Str("uWidth\x00"))
+	r.thickColor = gl.GetUniformLocation(r.thickProg, gl.Str("uColor\x00"))
+	r.thickFog = gl.GetUniformLocation(r.thickProg, gl.Str("uFog\x00"))
+	r.frame = r.newThick()
+
+	if r.signProg, err = link(signVert, lineFrag); err != nil {
+		return nil, err
+	}
+	gl.UseProgram(r.signProg)
+	for _, u := range []struct {
+		name string
+		at   *int32
+	}{
+		{"uMVP", &r.signMVP}, {"uRes", &r.signRes},
+		{"uWidth", &r.signWidth}, {"uSize", &r.signSize},
+		{"uRight", &r.signRight}, {"uUp", &r.signUp},
+		{"uColor", &r.signColor}, {"uFog", &r.signFog},
+	} {
+		*u.at = gl.GetUniformLocation(r.signProg, gl.Str(u.name+"\x00"))
+	}
+	r.signFolder = newSignBuf(triDownSegs())
+	r.signBack = newSignBuf(triUpSegs())
+	r.signFile = newSignBuf(saltSegs())
+	r.eggRing = newSignBuf(sunRingSegs())
+
+	if r.fillProg, err = link(fillVert, lineFrag); err != nil {
+		return nil, err
+	}
+	gl.UseProgram(r.fillProg)
+	for _, u := range []struct {
+		name string
+		at   *int32
+	}{
+		{"uMVP", &r.fillMVP}, {"uSize", &r.fillSize},
+		{"uRight", &r.fillRight}, {"uUp", &r.fillUp},
+		{"uColor", &r.fillColor}, {"uFog", &r.fillFog},
+	} {
+		*u.at = gl.GetUniformLocation(r.fillProg, gl.Str(u.name+"\x00"))
+	}
+	r.eggDisc = newFillBuf(sunDiscPts())
 
 	if r.textProg, err = link(textVert, textFrag); err != nil {
 		return nil, err
@@ -177,34 +276,31 @@ func newRenderer(face *typeface) (*renderer, error) {
 	gl.EnableVertexAttribArray(1)
 	gl.VertexAttribPointer(1, 2, gl.FLOAT, false, 0, nil)
 
-	gl.GenTextures(1, &r.tex)
-	gl.BindTexture(gl.TEXTURE_2D, r.tex)
-	gl.PixelStorei(gl.UNPACK_ALIGNMENT, 1) // one byte per texel, rows unpadded
-	gl.TexImage2D(gl.TEXTURE_2D, 0, gl.R8, int32(face.w), int32(face.h), 0,
-		gl.RED, gl.UNSIGNED_BYTE, gl.Ptr(face.pixels))
-	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
-	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
-	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
-
 	gl.UseProgram(r.textProg)
 	r.textMVP = gl.GetUniformLocation(r.textProg, gl.Str("uMVP\x00"))
 	r.textColor = gl.GetUniformLocation(r.textProg, gl.Str("uColor\x00"))
 	r.textTex = gl.GetUniformLocation(r.textProg, gl.Str("uTex\x00"))
+	r.textFog = gl.GetUniformLocation(r.textProg, gl.Str("uFog\x00"))
 	gl.Uniform1i(r.textTex, 0)
 
 	gl.Enable(gl.DEPTH_TEST)
 	gl.DepthFunc(gl.LESS)
 	gl.Enable(gl.BLEND)
 	gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
+
+	// the atlas the world labels use; the panels make their own
+	if err := r.use(worldPx); err != nil {
+		return nil, err
+	}
 	return r, nil
 }
 
+// begin takes the size and empties the scratch buffers. It deliberately does
+// not clear the screen: with the glow on, the base layer is already down by
+// the time this is called, and clearing would wipe it.
 func (r *renderer) begin(w, h int) {
 	r.w, r.h = w, h
 	gl.Viewport(0, 0, int32(w), int32(h))
-	gl.ClearColor(0, 0, 0, 1)
-	gl.Clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
 	r.verts = r.verts[:0]
 	r.tpos = r.tpos[:0]
 	r.tuv = r.tuv[:0]
@@ -299,6 +395,7 @@ func (r *renderer) flushLines(mvp mat4, c rgba) {
 	gl.BufferData(gl.ARRAY_BUFFER, len(r.verts)*4, gl.Ptr(r.verts), gl.STREAM_DRAW)
 	gl.UniformMatrix4fv(r.lineMVP, 1, false, &mvp[0])
 	gl.Uniform4f(r.lineColor, c.r, c.g, c.b, c.a)
+	gl.Uniform1f(r.lineFog, r.fog)
 	gl.DrawArrays(gl.LINES, 0, int32(len(r.verts)/3))
 	r.verts = r.verts[:0]
 }
@@ -319,6 +416,7 @@ func (r *renderer) flushText(mvp mat4, c rgba) {
 
 	gl.UniformMatrix4fv(r.textMVP, 1, false, &mvp[0])
 	gl.Uniform4f(r.textColor, c.r, c.g, c.b, c.a)
+	gl.Uniform1f(r.textFog, r.fog)
 	gl.DrawArrays(gl.TRIANGLES, 0, int32(len(r.tpos)/3))
 	r.tpos = r.tpos[:0]
 	r.tuv = r.tuv[:0]
@@ -381,129 +479,97 @@ func (r *renderer) widthPx(s string, scale float32) float32 {
 func (r *renderer) overlayOn()  { gl.Disable(gl.DEPTH_TEST) }
 func (r *renderer) overlayOff() { gl.Enable(gl.DEPTH_TEST) }
 
-// triDown is a wireframe triangle with its point downward, turned to face the
-// camera. A folder is a sign rather than an object, so unlike a file's cube
-// it has no fixed orientation of its own, and never vanishes edge on.
+// place draws a flat template into the world, for anything not instanced.
+// The marks on the rings are instanced; these remain so that the shapes have
+// one definition and the tests can check it.
+func (r *renderer) place(segs []seg, centre vec3, size float32, right, up vec3) {
+	at := func(x, y float32) vec3 {
+		return centre.add(right.scale(x * size)).add(up.scale(y * size))
+	}
+	for _, s := range segs {
+		r.line(at(s.x0, s.y0), at(s.x1, s.y1))
+	}
+}
+
+// triDown is a folder: pointing down, into itself.
 func (r *renderer) triDown(centre vec3, size float32, right, up vec3) {
-	h := size / 2
-	apex := centre.add(up.scale(-h))
-	tl := centre.add(right.scale(-h)).add(up.scale(h))
-	tr := centre.add(right.scale(h)).add(up.scale(h))
-	r.line(tl, tr)
-	r.line(tr, apex)
-	r.line(apex, tl)
+	r.place(triDownSegs(), centre, size, right, up)
 }
 
-// ---- the part that does not move ----
-
-// setStatic uploads the geometry that only changes when a setting does.
-func (r *renderer) setStatic(v []float32) {
-	r.staticN = int32(len(v) / 3)
-	gl.BindVertexArray(r.staticVAO)
-	gl.BindBuffer(gl.ARRAY_BUFFER, r.staticVBO)
-	if len(v) == 0 {
-		return
-	}
-	gl.BufferData(gl.ARRAY_BUFFER, len(v)*4, gl.Ptr(v), gl.STATIC_DRAW)
-}
-
-// buildStatic gathers everything fixed in the world: the circles, the cubes
-// standing for files, and the lines joining a folder to its subfolders.
-func (r *renderer) buildStatic(s *scene, c *config) {
-	r.verts = r.verts[:0]
-	for _, d := range s.discs {
-		r.ring(d.centre, d.radius)
-	}
-	for _, d := range s.discs {
-		for _, m := range d.marks {
-			if m.kind == markFile {
-				r.box(m.at, float32(c.Cube))
-			}
-		}
-	}
-	for _, dp := range s.drops {
-		r.line(dp[0], dp[1])
-	}
-	r.setStatic(r.verts)
-	r.verts = r.verts[:0]
-}
-
-func (r *renderer) drawStatic(mvp mat4, c rgba) {
-	if r.staticN == 0 {
-		return
-	}
-	gl.UseProgram(r.lineProg)
-	gl.BindVertexArray(r.staticVAO)
-	gl.UniformMatrix4fv(r.lineMVP, 1, false, &mvp[0])
-	gl.Uniform4f(r.lineColor, c.r, c.g, c.b, c.a)
-	gl.DrawArrays(gl.LINES, 0, r.staticN)
-}
-
-// triUp is the way back out: a triangle pointing at the folder upstairs.
+// triUp is the way back out: pointing up, at the folder above.
 func (r *renderer) triUp(centre vec3, size float32, right, up vec3) {
-	h := size / 2
-	apex := centre.add(up.scale(h))
-	bl := centre.add(right.scale(-h)).add(up.scale(-h))
-	br := centre.add(right.scale(h)).add(up.scale(-h))
-	r.line(bl, br)
-	r.line(br, apex)
-	r.line(apex, bl)
+	r.place(triUpSegs(), centre, size, right, up)
 }
 
-// sphere is a wireframe egg: three great circles, one in each plane. Enough
-// to read as a ball from any angle, and nothing more.
-func (r *renderer) sphere(centre vec3, radius float32, segs int) {
-	for axis := 0; axis < 3; axis++ {
-		var prev vec3
-		for i := 0; i <= segs; i++ {
-			a := 2 * math.Pi * float64(i) / float64(segs)
-			c := float32(math.Cos(a)) * radius
-			s := float32(math.Sin(a)) * radius
-			var p vec3
-			switch axis {
-			case 0:
-				p = vec3{centre.x + c, centre.y + s, centre.z}
-			case 1:
-				p = vec3{centre.x + c, centre.y, centre.z + s}
-			default:
-				p = vec3{centre.x, centre.y + c, centre.z + s}
-			}
-			if i > 0 {
-				r.line(prev, p)
-			}
-			prev = p
-		}
-	}
+// salt is a file: a circle cut by its horizontal diameter.
+func (r *renderer) salt(centre vec3, size float32, right, up vec3) {
+	r.place(saltSegs(), centre, size, right, up)
 }
 
-// ---- the eggs, which get a buffer of their own ----
+// use selects the atlas for a line height of px screen pixels, making it if
+// this is the first time that size has been asked for. Everything drawn after
+// it, until the next call, comes from that atlas.
 //
-// They are fixed geometry like the rings, but kept apart so they can be
-// coloured, dimmed or animated without touching anything else.
+// The face is rasterised twice: once to find out how tall its lines come out
+// at a given size, then again at a size corrected so that a line is px tall.
+// That makes the scale factor the callers apply come out at one, which is the
+// whole point of having more than one atlas.
+func (r *renderer) use(px float64) error {
+	key := int(px + 0.5)
+	if key < 6 {
+		key = 6
+	}
+	if a, ok := r.atlases[key]; ok {
+		r.face, r.tex = a.face, a.tex
+		return nil
+	}
+	if r.bad[key] {
+		return nil // already tried and failed: keep whatever is current
+	}
 
-func (r *renderer) buildEggs(s *scene, c *config) {
-	r.verts = r.verts[:0]
-	for _, d := range s.discs {
-		for _, e := range d.eggs {
-			r.sphere(e, float32(c.Egg), 14)
+	f, err := newTypeface(r.fontName, float64(key))
+	if err != nil {
+		r.bad[key] = true
+		if r.face != nil {
+			return nil
+		}
+		return err
+	}
+	if f.line > 0 && f.line != key {
+		if adj, err2 := newTypeface(r.fontName, fitSize(float64(key), float64(key), float64(f.line))); err2 == nil {
+			f = adj
 		}
 	}
-	r.eggN = int32(len(r.verts) / 3)
-	gl.BindVertexArray(r.eggVAO)
-	gl.BindBuffer(gl.ARRAY_BUFFER, r.eggVBO)
-	if len(r.verts) > 0 {
-		gl.BufferData(gl.ARRAY_BUFFER, len(r.verts)*4, gl.Ptr(r.verts), gl.STATIC_DRAW)
-	}
-	r.verts = r.verts[:0]
+
+	var tex uint32
+	gl.GenTextures(1, &tex)
+	gl.BindTexture(gl.TEXTURE_2D, tex)
+	gl.PixelStorei(gl.UNPACK_ALIGNMENT, 1) // one byte per texel, rows unpadded
+	gl.TexImage2D(gl.TEXTURE_2D, 0, gl.R8, int32(f.w), int32(f.h), 0,
+		gl.RED, gl.UNSIGNED_BYTE, gl.Ptr(f.pixels))
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+
+	r.atlases[key] = &atlas{face: f, tex: tex}
+	r.face, r.tex = f, tex
+	return nil
 }
 
-func (r *renderer) drawEggs(mvp mat4, c rgba) {
-	if r.eggN == 0 {
-		return
+// fitSize is the size to rasterise at so that a line of text comes out want
+// pixels tall, given that rasterising at "at" produced a line of "line".
+// Line height is very nearly proportional to size, so one correction lands
+// close enough that the scale the callers apply is one.
+func fitSize(want, at, line float64) float64 {
+	if line <= 0 {
+		return at
 	}
-	gl.UseProgram(r.lineProg)
-	gl.BindVertexArray(r.eggVAO)
-	gl.UniformMatrix4fv(r.lineMVP, 1, false, &mvp[0])
-	gl.Uniform4f(r.lineColor, c.r, c.g, c.b, c.a)
-	gl.DrawArrays(gl.LINES, 0, r.eggN)
+	return at * want / line
+}
+
+// buildFrame uploads the circles and the vertical lines as widened geometry.
+// They never move, so this runs only when the drawing is rebuilt.
+func (r *renderer) buildFrame(s *scene) {
+	r.frame.upload(frameLines(s, r), gl.STATIC_DRAW)
 }

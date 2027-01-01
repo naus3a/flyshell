@@ -24,13 +24,22 @@ type config struct {
 	Jitter    float64 `json:"jitter"`
 	Area      bool    `json:"area"`
 	Lift      float64 `json:"lift"`
-	Cube      float64 `json:"cube"`
 	Tri       float64 `json:"tri"`
 	FileText  float64 `json:"file_text"`
 	Step      float64 `json:"step"`
 	Pilot     bool    `json:"pilot"`
 	Glide     float64 `json:"glide"`
 	Egg       float64 `json:"egg"`
+	LineWidth float64 `json:"line_width"`
+	Glow      float64 `json:"glow"`
+	Blur      float64 `json:"blur"`
+	Rounds    float64 `json:"rounds"`
+	Gap       float64 `json:"gap"`
+	Tree      float64 `json:"tree"`
+	Log       float64 `json:"log"`
+	Bg        float64 `json:"bg"`
+	BgSpread  float64 `json:"bg_spread"`
+	Fog       float64 `json:"fog"`
 }
 
 func defaults() config {
@@ -46,13 +55,28 @@ func defaults() config {
 		Jitter:    0.6,
 		Area:      false,
 		Lift:      1.2,
-		Cube:      0.9,
 		Tri:       1.1,
 		FileText:  1.1,
-		Step:      3,
+		Step:      4,    // must exceed lift + gap, or a line down has no room
 		Pilot:     true, // she flies it; navigation takes the controls back
 		Glide:     0.5,  // seconds to ease from one perch to the next
 		Egg:       0.35, // radius of one egg
+		LineWidth: 2.5,  // pixels across, for the circles and the lines down
+		Glow:      0.75, // how much of the blurred frame is laid underneath
+		Blur:      2.0,  // texels per tap, in the half size glow buffer
+		Rounds:    2,    // how many times the two blur passes are run
+		// where the line down stops, above the middle of the ".." below it.
+		// It has to clear the triangle and the name above that, which at the
+		// sizes here comes to tri/2 + file text * 1.2, or about 1.9: this
+		// leaves a little air over that.
+		Gap:      2.2,
+		Tree:     12,  // type size of the tree down the left; 0 hides it
+		Log:      12,  // type size of her log down the right; 0 hides it
+		Bg:       1,   // how much of the ground gradient is laid down; 0 is flat black
+		BgSpread: 1.4, // how quickly it falls off toward the corners
+		// the distance at which things are half hidden, in world units; 0
+		// leaves the far end of the tree as bright as the near
+		Fog: 200,
 	}
 }
 
@@ -110,8 +134,6 @@ func (c *config) fromFlags(set map[string]any) {
 				c.Jitter = *v
 			case "lift":
 				c.Lift = *v
-			case "cube":
-				c.Cube = *v
 			case "tri":
 				c.Tri = *v
 			case "file-text":
@@ -122,6 +144,26 @@ func (c *config) fromFlags(set map[string]any) {
 				c.Glide = *v
 			case "egg":
 				c.Egg = *v
+			case "line-width":
+				c.LineWidth = *v
+			case "glow":
+				c.Glow = *v
+			case "blur":
+				c.Blur = *v
+			case "rounds":
+				c.Rounds = *v
+			case "gap":
+				c.Gap = *v
+			case "tree":
+				c.Tree = *v
+			case "log":
+				c.Log = *v
+			case "bg":
+				c.Bg = *v
+			case "bg-spread":
+				c.BgSpread = *v
+			case "fog":
+				c.Fog = *v
 			}
 		case *bool:
 			switch f.Name {
