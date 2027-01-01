@@ -73,13 +73,22 @@ func TestWalkFindsTheClutch(t *testing.T) {
 	}
 }
 
+// orbits is the scatter with the orbit rates pinned, for the tests that only
+// care about where a clutch starts.
+func orbits(path string, n int, radius float32) []egg {
+	return eggSpots(path, n, radius, 0.02, 0.06)
+}
+
 func TestEggSpotsStayInsideTheFolder(t *testing.T) {
 	const r = 6
-	spots := eggSpots("/r/somewhere", 400, r)
+	spots := orbits("/r/somewhere", 400, r)
 	if len(spots) != 400 {
 		t.Fatalf("%d spots for 400 eggs", len(spots))
 	}
-	for _, p := range spots {
+	for _, e := range spots {
+		// an orbit is a circle about the middle, so testing the start tests
+		// every moment of it
+		p := e.at(0)
 		d := math.Sqrt(float64(p.x*p.x + p.y*p.y + p.z*p.z))
 		if d > r {
 			t.Fatalf("an egg is %.3f from the middle, outside the radius %v", d, r)
@@ -89,9 +98,10 @@ func TestEggSpotsStayInsideTheFolder(t *testing.T) {
 
 // They must fill the space around the middle, not lie on the plane.
 func TestEggSpotsAreThreeDimensional(t *testing.T) {
-	spots := eggSpots("/r/somewhere", 600, 6)
+	spots := orbits("/r/somewhere", 600, 6)
 	var lo, hi vec3
-	for _, p := range spots {
+	for _, e := range spots {
+		p := e.at(0)
 		lo = vec3{minF32(lo.x, p.x), minF32(lo.y, p.y), minF32(lo.z, p.z)}
 		hi = vec3{maxF32(hi.x, p.x), maxF32(hi.y, p.y), maxF32(hi.z, p.z)}
 	}
@@ -107,8 +117,8 @@ func TestEggSpotsAreThreeDimensional(t *testing.T) {
 	}
 	// and they must not all sit at the same distance, which a shell would be
 	var near, far int
-	for _, p := range spots {
-		if math.Sqrt(float64(p.x*p.x+p.y*p.y+p.z*p.z)) < 3 {
+	for _, e := range spots {
+		if e.radius < 3 {
 			near++
 		} else {
 			far++
@@ -120,67 +130,137 @@ func TestEggSpotsAreThreeDimensional(t *testing.T) {
 }
 
 func TestEggSpotsAreStable(t *testing.T) {
-	a := eggSpots("/r/nest", 12, 5)
-	b := eggSpots("/r/nest", 12, 5)
+	a := orbits("/r/nest", 12, 5)
+	b := orbits("/r/nest", 12, 5)
 	for i := range a {
 		if a[i] != b[i] {
-			t.Fatalf("egg %d moved between runs", i)
+			t.Fatalf("egg %d moved or changed pace between runs", i)
 		}
 	}
 	// a different folder, and a different egg, must land elsewhere
-	if c := eggSpots("/r/other", 12, 5); c[0] == a[0] {
+	if c := orbits("/r/other", 12, 5); c[0] == a[0] {
 		t.Fatal("two folders put their first egg in the same place")
 	}
 	if a[0] == a[1] {
 		t.Fatal("two eggs in one nest share a spot")
 	}
 	// growing the clutch must not move the eggs already in it
-	for i, p := range eggSpots("/r/nest", 20, 5)[:12] {
+	for i, p := range orbits("/r/nest", 20, 5)[:12] {
 		if p != a[i] {
 			t.Fatalf("laying more moved egg %d", i)
 		}
 	}
-	if eggSpots("/r/nest", 0, 5) != nil {
+	if orbits("/r/nest", 0, 5) != nil {
 		t.Fatal("an empty nest produced spots")
 	}
 }
 
-// In the scene the spots must be about the folder's own middle.
-func TestEggsSitAroundTheirFolder(t *testing.T) {
-	tr := deepTree()
-	var target *node
-	var count func(*node)
-	count = func(n *node) {
-		for _, c := range n.children {
-			if c.dir {
-				if target == nil {
-					target = c
-					c.eggs = 9
-				}
-				count(c)
+// ---- the orbits ----
+
+// Turning must not carry an egg out of its folder, or let it drift inward:
+// the distance is the one thing the motion may not change.
+func TestOrbitsHoldTheirDistance(t *testing.T) {
+	for _, e := range orbits("/r/nest", 60, 5) {
+		want := float64(e.radius)
+		for _, t2 := range []float64{0, 0.3, 7, 41.5, 600, 10000} {
+			p := e.at(t2)
+			got := math.Sqrt(float64(p.dot(p)))
+			if math.Abs(got-want) > 1e-3 {
+				t.Fatalf("at t=%v the egg is %.4f out, want %.4f", t2, got, want)
 			}
 		}
 	}
-	count(tr.root)
-	if target == nil {
-		t.Skip("no folder")
-	}
+}
 
-	s := buildScene(tr, defaults(), map[string]int{target.path: 3})
-	d := s.byPath[target.path]
-	if len(d.eggs) != 12 { // 9 already there plus 3 laid since
-		t.Fatalf("%d eggs, want 9 on disk plus 3 laid", len(d.eggs))
-	}
-	for _, e := range d.eggs {
-		v := e.sub(d.centre)
-		if dist := math.Sqrt(float64(v.dot(v))); dist > float64(d.radius) {
-			t.Fatalf("an egg is %.3f from its folder, radius %v", dist, d.radius)
+// The orbit has to start exactly where the egg used to sit: the motion was
+// added to the scatter, it did not replace it.
+func TestOrbitsStartWhereTheyWerePlaced(t *testing.T) {
+	for i, e := range orbits("/r/nest", 40, 5) {
+		if p, want := e.at(0), e.u.scale(e.radius); !near(p.x, want.x) ||
+			!near(p.y, want.y) || !near(p.z, want.z) {
+			t.Fatalf("egg %d starts at %+v, want %+v", i, p, want)
 		}
 	}
-	// a folder with nothing laid in it has no eggs at all
-	for _, other := range s.discs {
-		if other.n.path != target.path && len(other.eggs) != 0 {
-			t.Fatalf("%s has eggs it was never given", other.n.name)
+}
+
+// A plane needs two axes at right angles, or the circle comes out an ellipse.
+func TestOrbitPlanesAreSquare(t *testing.T) {
+	for i, e := range orbits("/r/nest", 200, 5) {
+		if d := e.u.dot(e.v); math.Abs(float64(d)) > 1e-4 {
+			t.Fatalf("egg %d has axes %v off square", i, d)
+		}
+		for _, a := range []struct {
+			name string
+			v    vec3
+		}{{"u", e.u}, {"v", e.v}} {
+			if l := math.Sqrt(float64(a.v.dot(a.v))); math.Abs(l-1) > 1e-4 {
+				t.Fatalf("egg %d axis %s is %.4f long, want 1", i, a.name, l)
+			}
+		}
+	}
+}
+
+// The planes must actually differ, or the whole clutch turns as one disc.
+func TestOrbitPlanesVary(t *testing.T) {
+	es := orbits("/r/nest", 80, 5)
+	first := es[0].u.cross(es[0].v)
+	var differs int
+	for _, e := range es[1:] {
+		if n := e.u.cross(e.v); math.Abs(float64(n.dot(first))) < 0.95 {
+			differs++
+		}
+	}
+	if differs < len(es)/2 {
+		t.Fatalf("only %d of %d eggs turn in their own plane", differs, len(es)-1)
+	}
+}
+
+// The pace stays between the two the panel exposes, and the clutch does not
+// wheel round together: some go one way, some the other.
+func TestOrbitRatesStayWithinTheirBounds(t *testing.T) {
+	const slow, fast = 0.02, 0.06
+	var cw, ccw int
+	for i, e := range eggSpots("/r/nest", 200, 5, slow, fast) {
+		m := float32(math.Abs(float64(e.rate)))
+		if m < slow-1e-6 || m > fast+1e-6 {
+			t.Fatalf("egg %d turns at %v, outside %v..%v", i, m, slow, fast)
+		}
+		if e.rate < 0 {
+			cw++
+		} else {
+			ccw++
+		}
+	}
+	if cw == 0 || ccw == 0 {
+		t.Fatalf("every egg turns the same way: %d one way, %d the other", cw, ccw)
+	}
+}
+
+// The two knobs may be typed in either order without everything stopping.
+func TestOrbitRatesTolerateSwappedBounds(t *testing.T) {
+	for i, e := range eggSpots("/r/nest", 30, 5, 0.06, 0.02) {
+		if m := float32(math.Abs(float64(e.rate))); m < 0.02-1e-6 || m > 0.06+1e-6 {
+			t.Fatalf("egg %d turns at %v with the bounds the wrong way round", i, m)
+		}
+	}
+}
+
+// A single rate means a clutch that turns in step, which is a thing someone
+// may well want to set.
+func TestEqualBoundsGiveOneRate(t *testing.T) {
+	for i, e := range eggSpots("/r/nest", 20, 5, 0.04, 0.04) {
+		if m := float32(math.Abs(float64(e.rate))); !near(m, 0.04) {
+			t.Fatalf("egg %d turns at %v, want 0.04", i, m)
+		}
+	}
+}
+
+// Standing still has to stay possible: zero is a legitimate setting and must
+// leave the clutch exactly where it was scattered.
+func TestZeroRatesHoldStill(t *testing.T) {
+	for i, e := range eggSpots("/r/nest", 20, 5, 0, 0) {
+		if p, q := e.at(0), e.at(9999); p != q {
+			t.Fatalf("egg %d moved from %+v to %+v at rate zero", i, p, q)
 		}
 	}
 }

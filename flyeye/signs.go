@@ -316,15 +316,22 @@ func (f *fillBuf) setAt(at []float32) {
 	gl.BufferData(gl.ARRAY_BUFFER, len(at)*4, gl.Ptr(at), gl.STATIC_DRAW)
 }
 
-// setEggs places the egg marks: the ring and the filled middle stand in the
-// same places, so both get the same list.
-func (r *renderer) setEggs(s *scene) {
-	var at []float32
+// setEggs places the clutch for a moment in time. The ring and the filled
+// middle stand in the same places, so both get the same list.
+// Unlike the other marks the
+// Unlike the other marks the
+// eggs move, so this runs every frame; it is a handful of floats an egg, and
+// the positions are worked out on the processor rather than in the shader so
+// that the orbit stays one piece of arithmetic with one home.
+func (r *renderer) setEggs(s *scene, t float64) {
+	at := r.eggAt[:0] // kept between frames so the orbits do not churn memory
 	for _, d := range s.discs {
 		for _, e := range d.eggs {
-			at = append(at, e.x, e.y, e.z)
+			p := d.centre.add(e.at(t))
+			at = append(at, p.x, p.y, p.z)
 		}
 	}
+	r.eggAt = at
 	r.eggRing.setAt(at)
 	r.eggDisc.setAt(at)
 }

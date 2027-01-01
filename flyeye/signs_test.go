@@ -263,10 +263,31 @@ func TestEggInstancesCoverTheClutch(t *testing.T) {
 	var at []float32
 	for _, d := range s.discs {
 		for _, e := range d.eggs {
-			at = append(at, e.x, e.y, e.z)
+			p := d.centre.add(e.at(0))
+			at = append(at, p.x, p.y, p.z)
 		}
 	}
 	if len(at)/3 != want {
 		t.Fatalf("%d instances for %d eggs", len(at)/3, want)
+	}
+	// and the count may not change as they turn, whatever the moment
+	var later []float32
+	for _, d := range s.discs {
+		for _, e := range d.eggs {
+			p := d.centre.add(e.at(12.5))
+			later = append(later, p.x, p.y, p.z)
+		}
+	}
+	if len(later) != len(at) {
+		t.Fatalf("%d instances later, %d at the start", len(later)/3, len(at)/3)
+	}
+	var moved int
+	for i := range at {
+		if !near(at[i], later[i]) {
+			moved++
+		}
+	}
+	if moved == 0 {
+		t.Fatal("the clutch did not move at all between two moments")
 	}
 }

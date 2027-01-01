@@ -60,6 +60,8 @@ func main() {
 	glideFor := flag.Float64("glide", d.Glide, "seconds to turn from one entry of a ring to another")
 	travelFor := flag.Float64("travel", d.Travel, "seconds to travel from one folder to another")
 	eggR := flag.Float64("egg", d.Egg, "radius of one egg")
+	orbitSlow := flag.Float64("orbit-slow", d.OrbitSlow, "slowest egg orbit, in turns a second")
+	orbitFast := flag.Float64("orbit-fast", d.OrbitFast, "fastest egg orbit, in turns a second")
 	lineW := flag.Float64("line-width", d.LineWidth, "pixels across for the circles and the lines down")
 	fog := flag.Float64("fog", d.Fog, "distance at which things are half hidden; 0 for none")
 	bg := flag.Float64("bg", d.Bg, "how much of the ground gradient is laid down; 0 is flat black")
@@ -88,7 +90,7 @@ func main() {
 		"min-radius": minR, "per-elem": perElem, "pad": pad, "jitter": jitter,
 		"area": byArea, "pilot": pilot, "glide": glideFor, "travel": travelFor,
 		"lift": lift, "tri": tri,
-		"file-text": fileText, "step": step, "egg": eggR, "hex": hexPx, "reveal": revealFor, "shade": shade,
+		"file-text": fileText, "step": step, "egg": eggR, "orbit_slow": orbitSlow, "orbit_fast": orbitFast, "hex": hexPx, "reveal": revealFor, "shade": shade,
 		"line-width": lineW, "glow": glowStr, "blur": blurPx, "rounds": rounds,
 		"bg": bg, "bg-spread": bgSpread, "fog": fog,
 		"gap": gap, "tree": treePx, "log": logPx,
@@ -275,7 +277,6 @@ func main() {
 	}
 	r.buildFrame(sc)
 	r.setSigns(sc)
-	r.setEggs(sc)
 
 	gw, err := newGlow()
 	if err != nil {
@@ -302,7 +303,6 @@ func main() {
 			sc = buildScene(t, cfg, laid)
 			r.buildFrame(sc)
 			r.setSigns(sc)
-			r.setEggs(sc)
 			u.dirty = false
 		}
 
@@ -315,9 +315,11 @@ func main() {
 				sc = buildScene(t, cfg, laid)
 				r.buildFrame(sc)
 				r.setSigns(sc)
-				r.setEggs(sc)
 			}
 		}
+
+		// the clutch turns, so it is placed afresh each frame
+		r.setEggs(sc, now)
 
 		place, facing := "", ""
 		if fly != nil {

@@ -109,6 +109,7 @@ type renderer struct {
 	signRight, signUp, signColor, signFog int32
 	signFolder, signBack, signFile        signBuf
 	eggRing                               signBuf
+	eggAt                                 []float32 // scratch for the orbits
 
 	fillProg                              uint32
 	fillMVP, fillSize                     int32

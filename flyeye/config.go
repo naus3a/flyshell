@@ -31,6 +31,8 @@ type config struct {
 	Glide     float64 `json:"glide"`
 	Travel    float64 `json:"travel"`
 	Egg       float64 `json:"egg"`
+	OrbitSlow float64 `json:"orbit_slow"`
+	OrbitFast float64 `json:"orbit_fast"`
 	LineWidth float64 `json:"line_width"`
 	Glow      float64 `json:"glow"`
 	Blur      float64 `json:"blur"`
@@ -66,6 +68,8 @@ func defaults() config {
 		Glide:     0.5,  // seconds to turn from one entry of a ring to another
 		Travel:    1.0,  // seconds to travel from one folder to another
 		Egg:       0.35, // radius of one egg
+		OrbitSlow: 0.02, // slowest orbit, in turns a second
+		OrbitFast: 0.06, // fastest orbit, in turns a second
 		LineWidth: 2.5,  // pixels across, for the circles and the lines down
 		Glow:      0.75, // how much of the blurred frame is laid underneath
 		Blur:      2.0,  // texels per tap, in the half size glow buffer
@@ -154,6 +158,10 @@ func (c *config) fromFlags(set map[string]any) {
 				c.Travel = *v
 			case "egg":
 				c.Egg = *v
+			case "orbit_slow":
+				c.OrbitSlow = *v
+			case "orbit_fast":
+				c.OrbitFast = *v
 			case "line-width":
 				c.LineWidth = *v
 			case "glow":

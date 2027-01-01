@@ -44,7 +44,7 @@ type disc struct {
 	inward  float32 // the angle, from this centre, back toward the parent
 	level   int     // how many discs were placed before this one
 	marks   []mark  // what stands on the edge, in her order
-	eggs    []vec3  // her clutch, scattered through the body of the folder
+	eggs    []egg   // her clutch, each on its own slow orbit of the centre
 }
 
 // markNamed finds an entry of this folder's ring by the name flyshell uses
@@ -242,133 +242,208 @@ func buildScene(t *tree, c config, laid map[string]int) *scene {
 		s.hang(d, lk)
 	}
 	for _, d := range s.discs {
-		spots := eggSpots(d.n.path, d.n.eggs+laid[d.n.path], d.radius)
-		for i := range spots { // the offsets are about the folder's middle
-			spots[i] = d.centre.add(spots[i])
-		}
-		d.eggs = spots
+		// the orbits are held about the folder's middle; the centre is
+		// added when they are placed for a given moment
+		d.eggs = eggSpots(d.n.path, d.n.eggs+laid[d.n.path], d.radius,
+			float32(c.OrbitSlow), float32(c.OrbitFast))
 	}
 	return s
 }
 
-// eggSpots scatters a clutch through the body of its folder: a random
-// direction and a random distance under the radius, so they sit all around
-// the middle in three dimensions rather than on the plane.
+// egg is one of her clutch, turning slowly about the middle of its folder.
 //
-// Each position comes from the folder's path and the egg's number, so it is
-// the same every run. That matters more than it looks: eggs are uploaded as
-// fixed geometry, and anything re-randomised would jump every time the
-// drawing is rebuilt.
-func eggSpots(path string, n int, radius float32) []vec3 {
+// u and v are a right-angled pair spanning the plane of the orbit, u pointing
+// at where the egg starts. A position on its own cannot fix a plane, since
+// every plane through it is a candidate, so the second axis is drawn from the
+// same per-egg seed as the first.
+type egg struct {
+	u, v   vec3    // the plane of the orbit; u is where it starts
+	radius float32 // how far out it runs
+	rate   float32 // turns a second, signed, so the clutch does not wheel as one
+}
+
+// at gives the egg's offset from the middle of its folder at a moment.
+func (e egg) at(t float64) vec3 {
+	a := 2 * math.Pi * float64(e.rate) * t
+	c, s := float32(math.Cos(a)), float32(math.Sin(a))
+	return e.u.scale(e.radius * c).add(e.v.scale(e.radius * s))
+}
+
+// eggSpots scatters a clutch through the body of its folder and sets each one
+// turning. A random direction on the sphere and a random distance inside the
+// radius put the egg somewhere in the volume rather than on a shell; that
+// distance becomes the radius it orbits at, so nothing moves from where it
+// used to sit, it only starts moving.
+//
+// Everything comes from a hash of the path and the egg's number, so a clutch
+// falls the same way and turns at the same rates every run. That matters more
+// than it looks: eggs are uploaded as fragments of her memory, and a clutch
+// that rearranged itself between runs would undo the idea.
+func eggSpots(path string, n int, radius, slow, fast float32) []egg {
 	if n <= 0 {
 		return nil
 	}
-	out := make([]vec3, 0, n)
+	if fast < slow {
+		slow, fast = fast, slow
+	}
+	out := make([]egg, 0, n)
 	for i := 0; i < n; i++ {
-		h := fnv.New64a()
-		h.Write([]byte(path))
-		h.Write([]byte{byte(i), byte(i >> 8), byte(i >> 16)})
-		v := h.Sum64()
+		v := eggHash(path, i, 0)
+		w := eggHash(path, i, 1)
 
 		const span = 1 << 21
-		u := func(shift uint) float64 {
-			return float64((v>>shift)&(span-1)) / float64(span)
+		u := func(h uint64, shift uint) float64 {
+			return float64((h>>shift)&(span-1)) / float64(span)
 		}
 		// a direction spread evenly over the sphere, not bunched at the poles
-		cosT := 2*u(0) - 1
-		sinT := math.Sqrt(1 - cosT*cosT)
-		phi := 2 * math.Pi * u(21)
-		dist := float64(radius) * u(42)
+		dir := onSphere(u(v, 0), u(v, 21))
+		dist := radius * float32(u(v, 42))
 
-		out = append(out, vec3{
-			x: float32(dist * sinT * math.Cos(phi)),
-			y: float32(dist * cosT),
-			z: float32(dist * sinT * math.Sin(phi)),
-		})
+		// a second direction from the same seed, squared off against the
+		// first, gives the plane the egg turns in
+		plane := onSphere(u(w, 0), u(w, 21))
+		side := square(dir, plane)
+
+		rate := slow + (fast-slow)*float32(u(w, 42))
+		if v>>63 == 1 {
+			rate = -rate // half of them the other way round
+		}
+		out = append(out, egg{u: dir, v: side, radius: dist, rate: rate})
 	}
 	return out
 }
 
-// hang places a disc's ring, then a disc under every subfolder in it.
+func eggHash(path string, i int, salt byte) uint64 {
+	h := fnv.New64a()
+	h.Write([]byte(path))
+	h.Write([]byte{byte(i), byte(i >> 8), byte(i >> 16), salt})
+	return h.Sum64()
+}
+
+// onSphere turns two numbers in [0,1) into a unit vector spread evenly over
+// the sphere. Taking the height uniformly is what keeps it off the poles.
+func onSphere(a, b float64) vec3 {
+	cosT := 2*a - 1
+	sinT := math.Sqrt(1 - cosT*cosT)
+	phi := 2 * math.Pi * b
+	return vec3{
+		x: float32(sinT * math.Cos(phi)),
+		y: float32(cosT),
+		z: float32(sinT * math.Sin(phi)),
+	}
+}
+
+// square returns a unit vector at a right angle to a, taken from the part of
+// b that does not lie along it. Should b happen to lie along a, leaving
+// nothing to take, any perpendicular will do.
+func square(a, b vec3) vec3 {
+	c := b.add(a.scale(-b.dot(a)))
+	if c.dot(c) < 1e-8 {
+		c = a.cross(vec3{0, 1, 0})
+		if c.dot(c) < 1e-8 {
+			c = a.cross(vec3{1, 0, 0})
+		}
+	}
+	return c.norm()
+}
+
+// dirsOf picks out the folders among a node's children. Files live on the
+// ring of the folder that holds them; only folders get a circle of their own.
+func dirsOf(n *node) []*node {
+	if n == nil {
+		return nil
+	}
+	out := make([]*node, 0, len(n.children))
+	for _, k := range n.children {
+		if k.dir {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// hang places everything below one folder, and everything below that.
+//
+// Each child drops from the triangle that stands for it on the parent's ring.
+// The line falls from the parent's circle, and the child's circle is pushed
+// out along the same bearing, so that seen from above the tree opens outward
+// instead of folding back over itself.
+//
+// Depth is by placement order, not by how deep in the tree a folder sits:
+// every circle goes a step below the last one placed, so no two can share a
+// plane and there is no need to test circles against one another.
 func (s *scene) hang(d *disc, lk look) {
 	d.marks = ringMarks(d, lk)
-
 	for _, m := range d.marks {
-		if m.kind != markDir {
+		if m.kind != markDir || m.n == nil {
 			continue
 		}
-		// straight down from the triangle, to the same place on the plane
-		// of the new disc
-		level := len(s.discs)
-		y := -lk.step * float32(level)
+		// the bearing the mark stands on, carried outward from the centre
+		out := vec3{
+			x: float32(math.Cos(float64(m.angle))),
+			z: float32(math.Sin(float64(m.angle))),
+		}
 
-		// It must sit below the folder it hangs from, and far enough below
-		// that its own ring clears that folder's circle: the ring stands
-		// "lift" above its own plane, so a lift larger than a step would
-		// otherwise put the new folder's ring above the old folder's circle
-		// and leave no downward line to draw at all.
+		// a step below everything placed so far, and in any case clear of
+		// the parent by more than the ring stands above its own circle, or
+		// the child's ring would rise through the parent's floor
 		need := lk.step
 		if min := lk.lift + lk.step*0.25; min > need {
 			need = min
 		}
+		y := -lk.step * float32(len(s.discs))
 		if top := d.centre.y - need; y > top {
 			y = top
 		}
-		contact := vec3{m.at.x, y + lk.lift, m.at.z}
 
-		// The line joins what can be seen, not the middles of two triangles:
-		// it leaves the parent where it meets that circle, and stops short
-		// of the folder below rather than running into it.
-		//
-		// How short is a matter of taste, so it is a setting. Stopping at
-		// the triangle's point is not enough: the name sits above the point,
-		// and the line would come down straight through the "..".
-		from := vec3{m.at.x, d.centre.y, m.at.z}
-		to := contact.add(vec3{0, lk.gap, 0})
-
-		// A gap wider than the room between the two folders would turn the
-		// line upside down. That is a real possibility, since clearing the
-		// name needs about 1.9 and the room is only step minus lift: keep at
-		// least a fifth of the way down visible whatever is asked for.
-		if lo := from.y - (from.y-contact.y)*0.2; to.y > lo {
-			to.y = lo
-		}
-
-		// and the new disc reaches away from its parent, so that seen from
-		// above the tree opens outward
+		// the line lands on the child's ring, at the point of its circle
+		// nearest the folder it came from
 		r := lk.radiusOf(m.n)
-		out := vec3{float32(math.Cos(float64(m.angle))), 0, float32(math.Sin(float64(m.angle)))}
-		child := &disc{
+		contact := vec3{m.at.x, y + lk.lift, m.at.z}
+		centre := vec3{m.at.x, y, m.at.z}.add(out.scale(r))
+
+		k := &disc{
 			n:       m.n,
-			centre:  vec3{contact.x + out.x*r, y, contact.z + out.z*r},
+			centre:  centre,
 			radius:  r,
 			parent:  d,
 			contact: contact,
-			inward:  m.angle + math.Pi, // from the new centre, back toward the line
-			level:   level,
+			inward:  m.angle + math.Pi, // from the new centre, back up the line
+			level:   len(s.discs),
 		}
-		s.discs = append(s.discs, child)
-		s.byPath[child.n.path] = child
+		s.discs = append(s.discs, k)
+		s.byPath[k.n.path] = k
+
+		// the line leaves the parent's circle, not the triangle above it,
+		// and stops short of the ".." it arrives at so the text has room
+		from := vec3{m.at.x, d.centre.y, m.at.z}
+		to := contact.add(vec3{0, lk.gap, 0})
+		if lo := from.y - (from.y-contact.y)*0.2; to.y > lo {
+			to.y = lo // a fifth of the drop stays visible whatever the gap
+		}
 		s.drops = append(s.drops, [2]vec3{from, to})
-		s.hang(child, lk)
+
+		s.hang(k, lk)
 	}
 }
 
-// extent is the half-width of the top level, for framing the camera on it.
+// extent is half the width of what has been placed, from the middle out to
+// the furthest edge on either axis. The opening camera is framed from it, so
+// it has to cover the circles themselves and not only their middles.
 func extent(ds []*disc) float32 {
 	var e float32
 	for _, d := range ds {
-		if d.parent != nil {
-			continue
-		}
-		for _, v := range []float32{abs(d.centre.x) + d.radius, abs(d.centre.z) + d.radius} {
+		for _, v := range [...]float32{
+			abs(d.centre.x) + d.radius,
+			abs(d.centre.z) + d.radius,
+		} {
 			if v > e {
 				e = v
 			}
 		}
 	}
-	if e == 0 {
-		e = 10
+	if e <= 0 {
+		e = 1 // an empty tree still needs the camera to stand somewhere
 	}
 	return e
 }
@@ -380,36 +455,17 @@ func abs(f float32) float32 {
 	return f
 }
 
-// dirsOf is the folders directly inside a node, which is what a level is.
-func dirsOf(n *node) []*node {
-	if n == nil {
-		return nil
-	}
-	var out []*node
-	for _, c := range n.children {
-		if c.dir {
-			out = append(out, c)
-		}
-	}
-	return out
-}
-
-// nameGap is how far above a mark its name sits: clear of the shape standing
-// there, plus a little air. Every mark on a ring is now the same size, so
-// there is one answer.
+// nameGap is how far above a mark its name sits. Every mark on a ring is the
+// same size, so the answer does not turn on which shape it is: half the
+// shape, then enough of a line's height that the text does not touch it.
 func nameGap(m mark, c *config) float32 {
-	return float32(c.Tri/2 + c.FileText*0.7)
+	return float32(c.Tri)/2 + float32(c.FileText)*0.7
 }
 
-// ---- the fly at the controls ----
+// perchFor works out where the camera stands and what it looks at for a
+// place in the tree and the thing she is facing within it: in the middle of
+// the folder, at the height of its ring, turned to the mark she is at.
 
-// perchFor works out where the camera belongs when she is driving: standing
-// at the middle of the folder she is in, level with the things on its edge,
-// turned toward whichever of them she is attending to.
-//
-// ok is false when she is somewhere that is not drawn, which in practice
-// means the nest root itself: there is no disc for it, and the camera should
-// stay up above the whole tree looking down.
 func perchFor(s *scene, place, facing string, lift float32) (eye, target vec3, ok bool) {
 	d := s.byPath[place]
 	if d == nil {
