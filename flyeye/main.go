@@ -190,7 +190,9 @@ func main() {
 	home := *cam
 
 	u := newUI(&cfg, *confPath)
-	u.px = float32(*uiPx * dpi)
+	u.want = float32(*uiPx * dpi)
+	fbw, fbh := win.GetFramebufferSize()
+	u.fitted(float32(fbw), float32(fbh)) // so a click before the first frame lands
 
 	// the pointer is only taken while flying, so the panel can be clicked
 	setCursor := func() {
@@ -362,6 +364,7 @@ func main() {
 		}
 
 		fw, fh := win.GetFramebufferSize() // not the window size, on a retina screen
+		u.fitted(float32(fw), float32(fh)) // rows per column, and the type to fit
 		aspect := float32(1)
 		if fh > 0 {
 			aspect = float32(fw) / float32(fh)

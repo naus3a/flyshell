@@ -26,6 +26,7 @@
 	"bg": 1.2,
 	"bg_spread": 2.5,
 	"fog": 27,
-	"hex": 0.5,
-	"reveal": 0.12
+	"hex": 0.3,
+	"reveal": 0.12,
+	"shade": 0.7
 }

@@ -38,7 +38,9 @@ type ui struct {
 	bad  bool   // the note is a complaint
 
 	mx, my   float64
-	px       float32 // type size in pixels, set each frame from the framebuffer
+	want     float32 // the type size asked for
+	px       float32 // the size actually used, which shrinks to fit a small window
+	w, h     float32 // the window, so the rows know how many fit in a column
 	dirty    bool    // a layout setting changed and the level needs rebuilding
 	navDirty bool    // navigation was switched, so the cursor must follow
 }
@@ -84,6 +86,12 @@ func newUI(c *config, path string) *ui {
 }
 
 // ---- geometry, shared by the drawing and the hit testing ----
+//
+// The rows fill a column, and when a column runs out of window they carry on
+// in the next one along. There are thirty knobs now and there will be more;
+// a panel taller than the screen cannot be saved from, and scrolling one
+// would mean never seeing two settings at once, which is most of what a
+// tuning panel is for.
 
 func (u *ui) rowH() float32    { return u.px * 1.75 }
 func (u *ui) originX() float32 { return u.px * 1.6 }
@@ -91,23 +99,75 @@ func (u *ui) originY() float32 { return u.px * 1.6 }
 func (u *ui) labelW() float32  { return u.px * 9 }
 func (u *ui) fieldW() float32  { return u.px * 7 }
 
-func (u *ui) panelW() float32 { return u.labelW() + u.fieldW() + u.px*2 }
+// colW is one column: a name, its box, and a gap before the next column.
+func (u *ui) colW() float32 { return u.labelW() + u.fieldW() + u.px*2 }
+
+// fitted sizes the type to the window. Columns keep the panel inside the
+// height, but enough of them will then run off the right edge, so on a small
+// window the type comes down until the whole thing fits both ways. Called
+// before anything is drawn or hit tested, so the two always agree.
+func (u *ui) fitted(w, h float32) {
+	u.w, u.h = w, h
+	if u.want <= 0 {
+		u.want = 13
+	}
+	const floor = 6
+	for u.px = u.want; u.px > floor; u.px -= 0.5 {
+		if u.panelW() <= w-u.originX()*2 && u.panelH() <= h-u.originY() {
+			return
+		}
+	}
+	u.px = floor
+}
+
+// slots is every row the panel draws: the knobs, the save button, and the
+// line that says what just happened.
+func (u *ui) slots() int { return len(u.items) + 2 }
+
+// perCol is how many slots fit down the window.
+func (u *ui) perCol() int {
+	if u.h <= 0 || u.rowH() <= 0 {
+		return u.slots()
+	}
+	n := int((u.h - u.originY()*2) / u.rowH())
+	if n < 1 {
+		n = 1
+	}
+	return n
+}
+
+func (u *ui) cols() int {
+	per := u.perCol()
+	return (u.slots() + per - 1) / per
+}
+
+// slot is where row i sits: down its column, then on to the next.
+func (u *ui) slot(i int) (x, y float32) {
+	per := u.perCol()
+	return u.originX() + u.px + float32(i/per)*u.colW(),
+		u.originY() + u.px + float32(i%per)*u.rowH()
+}
+
+func (u *ui) panelW() float32 { return float32(u.cols()) * u.colW() }
+
 func (u *ui) panelH() float32 {
-	return u.rowH()*float32(len(u.items)+2) + u.px*2
+	n := u.slots()
+	if per := u.perCol(); n > per {
+		n = per
+	}
+	return float32(n)*u.rowH() + u.px*2
 }
 
 // fieldRect is where row i's editable box is.
 func (u *ui) fieldRect(i int) (x, y, w, h float32) {
-	return u.originX() + u.px + u.labelW(),
-		u.originY() + u.px + float32(i)*u.rowH(),
-		u.fieldW(),
-		u.rowH() * 0.86
+	x, y = u.slot(i)
+	return x + u.labelW(), y, u.fieldW(), u.rowH() * 0.86
 }
 
-// saveRect is the button under the last row.
+// saveRect is the button, which takes the slot after the last knob.
 func (u *ui) saveRect() (x, y, w, h float32) {
-	_, ly, _, _ := u.fieldRect(len(u.items))
-	return u.originX() + u.px, ly + u.rowH()*0.2, u.labelW() + u.fieldW(), u.rowH() * 0.86
+	x, y = u.slot(len(u.items))
+	return x, y + u.rowH()*0.2, u.labelW() + u.fieldW(), u.rowH() * 0.86
 }
 
 func hit(mx, my float64, x, y, w, h float32) bool {
@@ -231,11 +291,12 @@ func (u *ui) draw(r *renderer, w, h float32) {
 	if !u.open {
 		return
 	}
+	u.fitted(w, h)
 	r.use(float64(u.px))
 	m := ortho(w, h)
 	s := u.px / float32(r.face.line) // atlas pixels to panel pixels
 
-	// the panel itself
+	// the panel itself, as wide as the columns it grew into
 	r.rect2d(u.originX(), u.originY(), u.panelW(), u.panelH())
 	r.flushText(m, rgba{0, 0, 0, 0.82})
 
@@ -257,8 +318,8 @@ func (u *ui) draw(r *renderer, w, h float32) {
 
 	// names
 	for i, it := range u.items {
-		_, y, _, _ := u.fieldRect(i)
-		r.text2d(u.originX()+u.px, y, it.name, s)
+		x, y := u.slot(i)
+		r.text2d(x, y, it.name, s)
 	}
 	r.flushText(m, dim)
 
@@ -283,14 +344,14 @@ func (u *ui) draw(r *renderer, w, h float32) {
 	r.text2d(bx+bw/2-r.widthPx("save", s)/2, by, "save", s)
 	r.flushText(m, white)
 
-	// what just happened, under the button
+	// what just happened, in the slot after the button
 	if u.note != "" {
-		_, ny, _, _ := u.fieldRect(len(u.items) + 1)
+		nx, ny := u.slot(len(u.items) + 1)
 		c := dim
 		if u.bad {
 			c = red
 		}
-		r.text2d(u.originX()+u.px, ny, u.note, s)
+		r.text2d(nx, ny, u.note, s)
 		r.flushText(m, c)
 	}
 }

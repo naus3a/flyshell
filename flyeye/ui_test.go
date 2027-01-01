@@ -272,3 +272,87 @@ func TestPartialConfigKeepsDefaults(t *testing.T) {
 		t.Fatal("keys absent from the file did not keep their defaults")
 	}
 }
+
+// However short the window, every row and the save button must be on screen.
+// A panel taller than the window cannot be saved from, which is how this
+// started.
+func TestPanelFitsAnyWindow(t *testing.T) {
+	for _, h := range []float32{2000, 1080, 900, 800, 720, 600, 480} {
+		for _, px := range []float32{9, 13, 26} { // 26 is 13 on a retina screen
+			c := defaults()
+			u := newUI(&c, "/tmp/x.json")
+			u.px, u.h, u.open = px, h, true
+
+			for i := 0; i <= len(u.items)+1; i++ {
+				x, y := u.slot(i)
+				if y+u.rowH() > h {
+					t.Fatalf("h=%v px=%v: slot %d runs to %v, past the window",
+						h, px, i, y+u.rowH())
+				}
+				if x < 0 || y < 0 {
+					t.Fatalf("h=%v px=%v: slot %d is off the top left", h, px, i)
+				}
+			}
+			// the button in particular
+			sx, sy, _, sh := u.saveRect()
+			if sy+sh > h || sx < 0 {
+				t.Fatalf("h=%v px=%v: the save button is at %v, %v", h, px, sx, sy)
+			}
+			// and the panel that backs them covers them
+			if u.panelH() > h {
+				t.Fatalf("h=%v px=%v: the panel is %v tall", h, px, u.panelH())
+			}
+		}
+	}
+}
+
+// Rows must still not overlap once they wrap into columns.
+func TestColumnsDoNotOverlap(t *testing.T) {
+	c := defaults()
+	u := newUI(&c, "/tmp/x.json")
+	u.px, u.h, u.open = 13, 400, true // short enough to force several columns
+	if u.cols() < 2 {
+		t.Fatalf("a %v window gave %d column", u.h, u.cols())
+	}
+
+	type box struct{ x, y, w, h float32 }
+	var boxes []box
+	for i := range u.items {
+		x, y, w, h := u.fieldRect(i)
+		boxes = append(boxes, box{x, y, w, h})
+	}
+	sx, sy, sw, sh := u.saveRect()
+	boxes = append(boxes, box{sx, sy, sw, sh})
+	for i := range boxes {
+		for j := i + 1; j < len(boxes); j++ {
+			a, b := boxes[i], boxes[j]
+			if a.x < b.x+b.w && b.x < a.x+a.w && a.y < b.y+b.h && b.y < a.y+a.h {
+				t.Fatalf("rows %d and %d overlap across columns: %+v %+v", i, j, a, b)
+			}
+		}
+	}
+}
+
+// Clicking must still land on the right row once the rows are in columns.
+func TestClickFindsRowsInLaterColumns(t *testing.T) {
+	c := defaults()
+	u := newUI(&c, "/tmp/x.json")
+	u.px, u.h, u.open = 13, 400, true
+	if u.cols() < 2 {
+		t.Skip("one column")
+	}
+	// the last knob is certainly not in the first column
+	last := len(u.items) - 1
+	for i := range u.items {
+		if u.items[i].kind != kFloat {
+			continue
+		}
+		last = i
+	}
+	if x, _ := u.slot(last); x <= u.originX()+u.px {
+		t.Skip("the last float is still in the first column")
+	}
+	if !u.clickRow(last) || u.focus != last {
+		t.Fatalf("clicking row %d in a later column missed: focus is %d", last, u.focus)
+	}
+}
