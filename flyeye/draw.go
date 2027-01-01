@@ -96,6 +96,12 @@ type renderer struct {
 	signMVP, signRes, signWidth, signSize int32
 	signRight, signUp, signColor          int32
 	signFolder, signBack, signFile        signBuf
+	eggRing                               signBuf
+
+	fillProg                     uint32
+	fillMVP, fillSize            int32
+	fillRight, fillUp, fillColor int32
+	eggDisc                      fillBuf
 
 	// One atlas per type size. Text drawn on the screen at a fixed size is
 	// rasterised at exactly that size, so a texel is a pixel and the glyphs
@@ -217,6 +223,23 @@ func newRenderer(fontName string, worldPx float64) (*renderer, error) {
 	r.signFolder = newSignBuf(triDownSegs())
 	r.signBack = newSignBuf(triUpSegs())
 	r.signFile = newSignBuf(saltSegs())
+	r.eggRing = newSignBuf(sunRingSegs())
+
+	if r.fillProg, err = link(fillVert, lineFrag); err != nil {
+		return nil, err
+	}
+	gl.UseProgram(r.fillProg)
+	for _, u := range []struct {
+		name string
+		at   *int32
+	}{
+		{"uMVP", &r.fillMVP}, {"uSize", &r.fillSize},
+		{"uRight", &r.fillRight}, {"uUp", &r.fillUp},
+		{"uColor", &r.fillColor},
+	} {
+		*u.at = gl.GetUniformLocation(r.fillProg, gl.Str(u.name+"\x00"))
+	}
+	r.eggDisc = newFillBuf(sunDiscPts())
 
 	if r.textProg, err = link(textVert, textFrag); err != nil {
 		return nil, err
@@ -459,64 +482,6 @@ func (r *renderer) triUp(centre vec3, size float32, right, up vec3) {
 // salt is a file: a circle cut by its horizontal diameter.
 func (r *renderer) salt(centre vec3, size float32, right, up vec3) {
 	r.place(saltSegs(), centre, size, right, up)
-}
-
-// sphere is a wireframe egg: three great circles, one in each plane. Enough
-// to read as a ball from any angle, and nothing more.
-func (r *renderer) sphere(centre vec3, radius float32, segs int) {
-	for axis := 0; axis < 3; axis++ {
-		var prev vec3
-		for i := 0; i <= segs; i++ {
-			a := 2 * math.Pi * float64(i) / float64(segs)
-			c := float32(math.Cos(a)) * radius
-			s := float32(math.Sin(a)) * radius
-			var p vec3
-			switch axis {
-			case 0:
-				p = vec3{centre.x + c, centre.y + s, centre.z}
-			case 1:
-				p = vec3{centre.x + c, centre.y, centre.z + s}
-			default:
-				p = vec3{centre.x, centre.y + c, centre.z + s}
-			}
-			if i > 0 {
-				r.line(prev, p)
-			}
-			prev = p
-		}
-	}
-}
-
-// ---- the eggs, which get a buffer of their own ----
-//
-// They are fixed geometry like the rings, but kept apart so they can be
-// coloured, dimmed or animated without touching anything else.
-
-func (r *renderer) buildEggs(s *scene, c *config) {
-	r.verts = r.verts[:0]
-	for _, d := range s.discs {
-		for _, e := range d.eggs {
-			r.sphere(e, float32(c.Egg), 14)
-		}
-	}
-	r.eggN = int32(len(r.verts) / 3)
-	gl.BindVertexArray(r.eggVAO)
-	gl.BindBuffer(gl.ARRAY_BUFFER, r.eggVBO)
-	if len(r.verts) > 0 {
-		gl.BufferData(gl.ARRAY_BUFFER, len(r.verts)*4, gl.Ptr(r.verts), gl.STATIC_DRAW)
-	}
-	r.verts = r.verts[:0]
-}
-
-func (r *renderer) drawEggs(mvp mat4, c rgba) {
-	if r.eggN == 0 {
-		return
-	}
-	gl.UseProgram(r.lineProg)
-	gl.BindVertexArray(r.eggVAO)
-	gl.UniformMatrix4fv(r.lineMVP, 1, false, &mvp[0])
-	gl.Uniform4f(r.lineColor, c.r, c.g, c.b, c.a)
-	gl.DrawArrays(gl.LINES, 0, r.eggN)
 }
 
 // use selects the atlas for a line height of px screen pixels, making it if

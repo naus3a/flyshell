@@ -266,9 +266,9 @@ func main() {
 	if err != nil {
 		die(err)
 	}
-	r.buildEggs(sc, &cfg)
 	r.buildFrame(sc)
 	r.setSigns(sc)
+	r.setEggs(sc)
 
 	gw, err := newGlow()
 	if err != nil {
@@ -292,9 +292,9 @@ func main() {
 		}
 		if u.dirty {
 			sc = buildScene(t, cfg, laid)
-			r.buildEggs(sc, &cfg)
 			r.buildFrame(sc)
 			r.setSigns(sc)
+			r.setEggs(sc)
 			u.dirty = false
 		}
 
@@ -305,9 +305,9 @@ func main() {
 				eggVer = ver
 				laid = fly.eggCounts()
 				sc = buildScene(t, cfg, laid)
-				r.buildEggs(sc, &cfg)
 				r.buildFrame(sc)
 				r.setSigns(sc)
+				r.setEggs(sc)
 			}
 		}
 
@@ -382,6 +382,8 @@ func main() {
 			r.drawThick(&r.frame, mvp, white, float32(cfg.LineWidth)/glowDivisor)
 			r.drawSigns(mvp, white, float32(cfg.LineWidth)/glowDivisor,
 				float32(cfg.Tri), camRight, camUp)
+			r.drawEggs(mvp, white, float32(cfg.LineWidth)/glowDivisor,
+				float32(cfg.Egg), camRight, camUp)
 			gw.blur(int(cfg.Rounds), float32(cfg.Blur))
 		}
 
@@ -429,7 +431,7 @@ func paint(r *renderer, mvp mat4, sc *scene, cam *camera, cfg *config, worldPx f
 
 	r.drawThick(&r.frame, mvp, white, float32(cfg.LineWidth))
 	r.drawSigns(mvp, white, float32(cfg.LineWidth), float32(cfg.Tri), right, up)
-	r.drawEggs(mvp, white)
+	r.drawEggs(mvp, white, float32(cfg.LineWidth), float32(cfg.Egg), right, up)
 
 	r.use(worldPx) // the world's own atlas, before any text is built
 	linePx := float32(r.face.line)

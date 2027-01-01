@@ -215,3 +215,138 @@ func (r *renderer) drawSigns(mvp mat4, c rgba, width, size float32, right, up ve
 		gl.DrawArraysInstanced(gl.TRIANGLES, 0, s.verts, s.count)
 	}
 }
+
+// ---- filled marks ----
+//
+// The one thing in the picture that is not line work: the disc at the middle
+// of an egg. It needs a program of its own, because a filled triangle must
+// not be widened the way a line is.
+
+const fillVert = `#version 330 core
+layout(location = 0) in vec2 aPos;
+layout(location = 1) in vec3 aCentre;
+uniform mat4 uMVP;
+uniform float uSize;
+uniform vec3 uRight;
+uniform vec3 uUp;
+void main() {
+	vec3 w = aCentre + uRight * (aPos.x * uSize) + uUp * (aPos.y * uSize);
+	gl_Position = uMVP * vec4(w, 1.0);
+}
+` + "\x00"
+
+// sunRingSegs is the ring of the egg's mark: the same circle as salt, with no
+// diameter across it.
+func sunRingSegs() []seg {
+	const segs = saltSegments
+	out := make([]seg, 0, segs)
+	px, py := float32(0.5), float32(0)
+	for i := 1; i <= segs; i++ {
+		a := 2 * math.Pi * float64(i) / float64(segs)
+		x := 0.5 * float32(math.Cos(a))
+		y := 0.5 * float32(math.Sin(a))
+		out = append(out, seg{px, py, x, y})
+		px, py = x, y
+	}
+	return out
+}
+
+// sunDiscRadius is the filled centre, as a fraction of the mark's own half
+// width. The point within the circle is small: much larger and it stops
+// reading as a point and starts reading as a filled circle.
+const sunDiscRadius = 0.18
+
+// sunDiscPts is the middle of the egg's mark: a fan of triangles, flat, in the
+// mark's own frame.
+func sunDiscPts() []float32 {
+	const segs = saltSegments
+	out := make([]float32, 0, segs*6)
+	for i := 0; i < segs; i++ {
+		a0 := 2 * math.Pi * float64(i) / float64(segs)
+		a1 := 2 * math.Pi * float64(i+1) / float64(segs)
+		out = append(out,
+			0, 0,
+			sunDiscRadius*float32(math.Cos(a0)), sunDiscRadius*float32(math.Sin(a0)),
+			sunDiscRadius*float32(math.Cos(a1)), sunDiscRadius*float32(math.Sin(a1)),
+		)
+	}
+	return out
+}
+
+// fillBuf is a filled template with the places it stands.
+type fillBuf struct {
+	vao          uint32
+	posVBO       uint32
+	instVBO      uint32
+	verts, count int32
+}
+
+func newFillBuf(pts []float32) fillBuf {
+	var f fillBuf
+	f.verts = int32(len(pts) / 2)
+	gl.GenVertexArrays(1, &f.vao)
+	gl.BindVertexArray(f.vao)
+
+	gl.GenBuffers(1, &f.posVBO)
+	gl.BindBuffer(gl.ARRAY_BUFFER, f.posVBO)
+	gl.BufferData(gl.ARRAY_BUFFER, len(pts)*4, gl.Ptr(pts), gl.STATIC_DRAW)
+	gl.EnableVertexAttribArray(0)
+	gl.VertexAttribPointer(0, 2, gl.FLOAT, false, 0, nil)
+
+	gl.GenBuffers(1, &f.instVBO)
+	gl.BindBuffer(gl.ARRAY_BUFFER, f.instVBO)
+	gl.EnableVertexAttribArray(1)
+	gl.VertexAttribPointer(1, 3, gl.FLOAT, false, 0, nil)
+	gl.VertexAttribDivisor(1, 1)
+	return f
+}
+
+func (f *fillBuf) setAt(at []float32) {
+	f.count = int32(len(at) / 3)
+	gl.BindVertexArray(f.vao)
+	gl.BindBuffer(gl.ARRAY_BUFFER, f.instVBO)
+	if len(at) == 0 {
+		return
+	}
+	gl.BufferData(gl.ARRAY_BUFFER, len(at)*4, gl.Ptr(at), gl.STATIC_DRAW)
+}
+
+// setEggs places the egg marks: the ring and the filled middle stand in the
+// same places, so both get the same list.
+func (r *renderer) setEggs(s *scene) {
+	var at []float32
+	for _, d := range s.discs {
+		for _, e := range d.eggs {
+			at = append(at, e.x, e.y, e.z)
+		}
+	}
+	r.eggRing.setAt(at)
+	r.eggDisc.setAt(at)
+}
+
+// drawEggs draws the ring as widened line work and the middle as filled
+// triangles, both facing the camera.
+func (r *renderer) drawEggs(mvp mat4, c rgba, width, size float32, right, up vec3) {
+	if r.eggRing.count > 0 {
+		gl.UseProgram(r.signProg)
+		gl.UniformMatrix4fv(r.signMVP, 1, false, &mvp[0])
+		gl.Uniform2f(r.signRes, float32(r.w), float32(r.h))
+		gl.Uniform1f(r.signWidth, width)
+		gl.Uniform1f(r.signSize, size)
+		gl.Uniform3f(r.signRight, right.x, right.y, right.z)
+		gl.Uniform3f(r.signUp, up.x, up.y, up.z)
+		gl.Uniform4f(r.signColor, c.r, c.g, c.b, c.a)
+		gl.BindVertexArray(r.eggRing.vao)
+		gl.DrawArraysInstanced(gl.TRIANGLES, 0, r.eggRing.verts, r.eggRing.count)
+	}
+	if r.eggDisc.count > 0 {
+		gl.UseProgram(r.fillProg)
+		gl.UniformMatrix4fv(r.fillMVP, 1, false, &mvp[0])
+		gl.Uniform1f(r.fillSize, size)
+		gl.Uniform3f(r.fillRight, right.x, right.y, right.z)
+		gl.Uniform3f(r.fillUp, up.x, up.y, up.z)
+		gl.Uniform4f(r.fillColor, c.r, c.g, c.b, c.a)
+		gl.BindVertexArray(r.eggDisc.vao)
+		gl.DrawArraysInstanced(gl.TRIANGLES, 0, r.eggDisc.verts, r.eggDisc.count)
+	}
+}

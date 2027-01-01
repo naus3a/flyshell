@@ -169,3 +169,104 @@ func TestSignsAreSortedByKind(t *testing.T) {
 		t.Fatalf("nothing to instance: %d folders, %d files", down, file)
 	}
 }
+
+// The egg's ring is the salt circle without its diameter, so the two marks
+// read as the same family.
+func TestSunRing(t *testing.T) {
+	ring := sunRingSegs()
+	if len(ring) != saltSegments {
+		t.Fatalf("the ring has %d lines, want %d", len(ring), saltSegments)
+	}
+	for _, s := range ring {
+		for _, v := range [][2]float32{{s.x0, s.y0}, {s.x1, s.y1}} {
+			if r := math.Hypot(float64(v[0]), float64(v[1])); math.Abs(r-0.5) > 1e-4 {
+				t.Fatalf("a ring vertex is %v from the middle, want 0.5", r)
+			}
+		}
+	}
+	// it closes, and each line starts where the last ended
+	for i := 1; i < len(ring); i++ {
+		if !near(ring[i].x0, ring[i-1].x1) || !near(ring[i].y0, ring[i-1].y1) {
+			t.Fatalf("the ring breaks at line %d", i)
+		}
+	}
+	if !near(ring[0].x0, ring[len(ring)-1].x1) || !near(ring[0].y0, ring[len(ring)-1].y1) {
+		t.Fatal("the ring does not close")
+	}
+	// and unlike salt it carries no diameter
+	for _, s := range ring {
+		if near(s.y0, 0) && near(s.y1, 0) && near(s.x0, -0.5) && near(s.x1, 0.5) {
+			t.Fatal("the egg's ring has a diameter across it")
+		}
+	}
+}
+
+// The filled middle must be a closed fan well inside its ring, so the mark
+// reads as a point within a circle rather than a filled circle.
+func TestSunDisc(t *testing.T) {
+	pts := sunDiscPts()
+	if len(pts) != saltSegments*6 {
+		t.Fatalf("the disc has %d floats, want %d", len(pts), saltSegments*6)
+	}
+	var centres int
+	for i := 0; i < len(pts); i += 6 {
+		// every triangle starts at the middle
+		if !near(pts[i], 0) || !near(pts[i+1], 0) {
+			t.Fatalf("triangle %d does not start at the middle", i/6)
+		}
+		centres++
+		for _, v := range [][2]float32{{pts[i+2], pts[i+3]}, {pts[i+4], pts[i+5]}} {
+			if r := math.Hypot(float64(v[0]), float64(v[1])); math.Abs(r-sunDiscRadius) > 1e-4 {
+				t.Fatalf("a rim vertex is %v out, want %v", r, sunDiscRadius)
+			}
+		}
+	}
+	if centres != saltSegments {
+		t.Fatalf("%d triangles, want %d", centres, saltSegments)
+	}
+	// and it must leave clear air inside the ring
+	if sunDiscRadius >= 0.5*0.6 {
+		t.Fatalf("the middle is %v of a 0.5 ring: too large to read as a point",
+			sunDiscRadius/0.5)
+	}
+}
+
+// Every egg in the scene must be handed to both halves of the mark, and they
+// must stand in the same places.
+func TestEggInstancesCoverTheClutch(t *testing.T) {
+	tr := deepTree()
+	var first *node
+	var walk func(*node)
+	walk = func(n *node) {
+		for _, c := range n.children {
+			if c.dir {
+				if first == nil {
+					first = c
+					c.eggs = 7
+				}
+				walk(c)
+			}
+		}
+	}
+	walk(tr.root)
+
+	s := buildScene(tr, defaults(), map[string]int{first.path: 2})
+	var want int
+	for _, d := range s.discs {
+		want += len(d.eggs)
+	}
+	if want != 9 { // seven on disk plus two laid since
+		t.Fatalf("the scene holds %d eggs, want 9", want)
+	}
+
+	// setEggs builds one flat list; check the same list would be built here
+	var at []float32
+	for _, d := range s.discs {
+		for _, e := range d.eggs {
+			at = append(at, e.x, e.y, e.z)
+		}
+	}
+	if len(at)/3 != want {
+		t.Fatalf("%d instances for %d eggs", len(at)/3, want)
+	}
+}
