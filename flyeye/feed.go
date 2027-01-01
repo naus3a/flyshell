@@ -62,7 +62,7 @@ type state struct {
 	// what she has said lately, for the log down the right. Only the lines
 	// meant to be read go in here: the machine-readable stream would drown
 	// them, since it speaks twenty times a second.
-	log  []string
+	log  []logLine
 	logN int // how many have ever arrived, so the newest can be found
 }
 
@@ -187,17 +187,18 @@ func (s *state) eggCounts() map[string]int {
 const logCap = 512
 
 func (s *state) say(line string) {
+	l := newLogLine(line)
 	if len(s.log) < logCap {
-		s.log = append(s.log, line)
+		s.log = append(s.log, l)
 	} else {
-		s.log[s.logN%logCap] = line
+		s.log[s.logN%logCap] = l
 	}
 	s.logN++
 }
 
 // logTail copies the newest n lines, oldest first, into dst. The buffer is
 // reused so that drawing every frame allocates nothing.
-func (s *state) logTail(n int, dst []string) []string {
+func (s *state) logTail(n int, dst []logLine) []logLine {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	dst = dst[:0]
@@ -215,4 +216,68 @@ func (s *state) logTail(n int, dst []string) []string {
 		dst = append(dst, s.log[(s.logN-i)%logCap])
 	}
 	return dst
+}
+
+// logLine is one of her lines with its fields already located.
+//
+// Every line she says has the same shape:
+//
+//	<t_ms> <verb> <path> [the rest]
+//
+// Finding the three spaces once, when the line arrives, costs nothing; doing
+// it again for every line in every frame would be sixty times a second for
+// information that never changes.
+type logLine struct {
+	text       string
+	s1, s2, s3 int  // the first three spaces, or the end of the line
+	trouble    bool // a verb that means she was refused something
+}
+
+func newLogLine(text string) logLine {
+	l := logLine{text: text}
+	l.s1 = space(text, 0)
+	l.s2 = space(text, l.s1+1)
+	l.s3 = space(text, l.s2+1)
+	if l.s1 < len(text) {
+		switch text[l.s1+1 : min(l.s2, len(text))] {
+		case "edge", "bitter", "barren":
+			l.trouble = true
+		}
+	}
+	return l
+}
+
+func space(s string, from int) int {
+	if from >= len(s) {
+		return len(s)
+	}
+	if i := strings.IndexByte(s[from:], ' '); i >= 0 {
+		return from + i
+	}
+	return len(s)
+}
+
+// bucket says which colour the byte at i belongs to: 0 the time, 1 the verb,
+// 2 the path, 3 whatever follows. A verb that means she was refused
+// something goes to 4 instead, so the refusals stand out from the rest.
+func (l logLine) bucket(i int) int {
+	switch {
+	case i < l.s1:
+		return 0
+	case i < l.s2:
+		if l.trouble {
+			return 4
+		}
+		return 1
+	case i < l.s3:
+		return 2
+	}
+	return 3
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }

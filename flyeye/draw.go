@@ -64,6 +64,9 @@ var (
 	// Dracula purple, #bd93f9: the other accent from pocketfly, kept here for
 	// the one folder and the one file she is attending to right now
 	dracula = rgba{0.741, 0.576, 0.976, 1}
+	// between dim and white, for the tail of a log line: present, but not
+	// competing with the verb in front of it
+	fade = rgba{0.62, 0.62, 0.62, 1}
 )
 
 type renderer struct {
