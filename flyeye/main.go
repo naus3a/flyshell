@@ -67,7 +67,6 @@ func main() {
 	treePx := flag.Float64("tree", d.Tree, "type size of the tree down the left; 0 hides it")
 	logPx := flag.Float64("log", d.Log, "type size of her log down the right; 0 hides it")
 	lift := flag.Float64("lift", d.Lift, "how far above the circle its contents sit")
-	cube := flag.Float64("cube", d.Cube, "side of the cube standing for a file")
 	tri := flag.Float64("tri", d.Tri, "size of the triangle standing for a subfolder")
 	fileText := flag.Float64("file-text", d.FileText, "world height of a filename")
 	step := flag.Float64("step", d.Step, "how far each folder drops below the one before it")
@@ -81,7 +80,7 @@ func main() {
 		"nav": nav, "speed": speed, "look": sens, "fov": fov, "text": textH,
 		"min-radius": minR, "per-elem": perElem, "pad": pad, "jitter": jitter,
 		"area": byArea, "pilot": pilot, "glide": glideFor,
-		"lift": lift, "cube": cube, "tri": tri,
+		"lift": lift, "tri": tri,
 		"file-text": fileText, "step": step, "egg": eggR,
 		"line-width": lineW, "glow": glowStr, "blur": blurPx, "rounds": rounds,
 		"gap": gap, "tree": treePx, "log": logPx,
@@ -264,9 +263,9 @@ func main() {
 	if err != nil {
 		die(err)
 	}
-	r.buildStatic(sc, &cfg)
 	r.buildEggs(sc, &cfg)
 	r.buildFrame(sc)
+	r.setSigns(sc)
 
 	gw, err := newGlow()
 	if err != nil {
@@ -290,9 +289,9 @@ func main() {
 		}
 		if u.dirty {
 			sc = buildScene(t, cfg, laid)
-			r.buildStatic(sc, &cfg)
 			r.buildEggs(sc, &cfg)
 			r.buildFrame(sc)
+			r.setSigns(sc)
 			u.dirty = false
 		}
 
@@ -303,9 +302,9 @@ func main() {
 				eggVer = ver
 				laid = fly.eggCounts()
 				sc = buildScene(t, cfg, laid)
-				r.buildStatic(sc, &cfg)
 				r.buildEggs(sc, &cfg)
 				r.buildFrame(sc)
+				r.setSigns(sc)
 			}
 		}
 
@@ -357,11 +356,10 @@ func main() {
 		}
 		mvp := perspective(float32(cfg.Fov)*math.Pi/180, aspect, 0.1, 10000).mul(cam.view())
 
-		// the triangles face the camera, so they are rebuilt before anything
-		// is drawn and then used by both passes
+		// the marks on the rings face the camera, but only their frame does:
+		// where they stand was uploaded when the drawing was built
 		camRight := cam.right()
 		camUp := camRight.cross(cam.forward())
-		r.buildSigns(sc, &cfg, camRight, camUp)
 
 		// the frame is drawn once into a small buffer, blurred, and laid
 		// down as the base layer; then everything is drawn sharp on top
@@ -379,7 +377,8 @@ func main() {
 			gw.begin()
 			r.w, r.h = int(gw.w), int(gw.h)
 			r.drawThick(&r.frame, mvp, white, float32(cfg.LineWidth)/glowDivisor)
-			r.drawThick(&r.signs, mvp, white, float32(cfg.LineWidth)/glowDivisor)
+			r.drawSigns(mvp, white, float32(cfg.LineWidth)/glowDivisor,
+				float32(cfg.Tri), camRight, camUp)
 			gw.blur(int(cfg.Rounds), float32(cfg.Blur))
 			gw.composite(fw, fh, float32(cfg.Glow))
 		}
@@ -422,8 +421,7 @@ func paint(r *renderer, mvp mat4, sc *scene, cam *camera, cfg *config, worldPx f
 	up := right.cross(cam.forward())
 
 	r.drawThick(&r.frame, mvp, white, float32(cfg.LineWidth))
-	r.drawThick(&r.signs, mvp, white, float32(cfg.LineWidth))
-	r.drawStatic(mvp, white)
+	r.drawSigns(mvp, white, float32(cfg.LineWidth), float32(cfg.Tri), right, up)
 	r.drawEggs(mvp, white)
 
 	r.use(worldPx) // the world's own atlas, before any text is built

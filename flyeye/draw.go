@@ -83,17 +83,19 @@ type renderer struct {
 	// the rings, the cubes and the vertical lines never move: they are
 	// uploaded once and drawn with no work on the processor at all. Only the
 	// camera-facing parts are rebuilt per frame.
-	staticVAO, staticVBO uint32
-	staticN              int32
-	eggVAO, eggVBO       uint32
-	eggN                 int32
+	eggVAO, eggVBO uint32
+	eggN           int32
 
 	// the structure of the drawing, carried as triangles so it can have
 	// width, and drawn again into the glow buffer
 	thickProg                                  uint32
 	thickMVP, thickRes, thickWidth, thickColor int32
 	frame                                      thickBuf
-	signs                                      thickBuf
+
+	signProg                              uint32
+	signMVP, signRes, signWidth, signSize int32
+	signRight, signUp, signColor          int32
+	signFolder, signBack, signFile        signBuf
 
 	// One atlas per type size. Text drawn on the screen at a fixed size is
 	// rasterised at exactly that size, so a texel is a pixel and the glyphs
@@ -187,13 +189,6 @@ func newRenderer(fontName string, worldPx float64) (*renderer, error) {
 	gl.EnableVertexAttribArray(0)
 	gl.VertexAttribPointer(0, 3, gl.FLOAT, false, 0, nil)
 
-	gl.GenVertexArrays(1, &r.staticVAO)
-	gl.BindVertexArray(r.staticVAO)
-	gl.GenBuffers(1, &r.staticVBO)
-	gl.BindBuffer(gl.ARRAY_BUFFER, r.staticVBO)
-	gl.EnableVertexAttribArray(0)
-	gl.VertexAttribPointer(0, 3, gl.FLOAT, false, 0, nil)
-
 	if r.thickProg, err = link(thickVert, lineFrag); err != nil {
 		return nil, err
 	}
@@ -203,7 +198,25 @@ func newRenderer(fontName string, worldPx float64) (*renderer, error) {
 	r.thickWidth = gl.GetUniformLocation(r.thickProg, gl.Str("uWidth\x00"))
 	r.thickColor = gl.GetUniformLocation(r.thickProg, gl.Str("uColor\x00"))
 	r.frame = r.newThick()
-	r.signs = r.newThick()
+
+	if r.signProg, err = link(signVert, lineFrag); err != nil {
+		return nil, err
+	}
+	gl.UseProgram(r.signProg)
+	for _, u := range []struct {
+		name string
+		at   *int32
+	}{
+		{"uMVP", &r.signMVP}, {"uRes", &r.signRes},
+		{"uWidth", &r.signWidth}, {"uSize", &r.signSize},
+		{"uRight", &r.signRight}, {"uUp", &r.signUp},
+		{"uColor", &r.signColor},
+	} {
+		*u.at = gl.GetUniformLocation(r.signProg, gl.Str(u.name+"\x00"))
+	}
+	r.signFolder = newSignBuf(triDownSegs())
+	r.signBack = newSignBuf(triUpSegs())
+	r.signFile = newSignBuf(saltSegs())
 
 	if r.textProg, err = link(textVert, textFrag); err != nil {
 		return nil, err
@@ -428,91 +441,31 @@ func (r *renderer) widthPx(s string, scale float32) float32 {
 func (r *renderer) overlayOn()  { gl.Disable(gl.DEPTH_TEST) }
 func (r *renderer) overlayOff() { gl.Enable(gl.DEPTH_TEST) }
 
-// triDown is a wireframe triangle with its point downward, turned to face the
-// camera. A folder is a sign rather than an object, so unlike a file's cube
-// it has no fixed orientation of its own, and never vanishes edge on.
+// place draws a flat template into the world, for anything not instanced.
+// The marks on the rings are instanced; these remain so that the shapes have
+// one definition and the tests can check it.
+func (r *renderer) place(segs []seg, centre vec3, size float32, right, up vec3) {
+	at := func(x, y float32) vec3 {
+		return centre.add(right.scale(x * size)).add(up.scale(y * size))
+	}
+	for _, s := range segs {
+		r.line(at(s.x0, s.y0), at(s.x1, s.y1))
+	}
+}
+
+// triDown is a folder: pointing down, into itself.
 func (r *renderer) triDown(centre vec3, size float32, right, up vec3) {
-	h := size / 2
-	apex := centre.add(up.scale(-h))
-	tl := centre.add(right.scale(-h)).add(up.scale(h))
-	tr := centre.add(right.scale(h)).add(up.scale(h))
-	r.line(tl, tr)
-	r.line(tr, apex)
-	r.line(apex, tl)
+	r.place(triDownSegs(), centre, size, right, up)
 }
 
-// ---- the part that does not move ----
-
-// setStatic uploads the geometry that only changes when a setting does.
-func (r *renderer) setStatic(v []float32) {
-	r.staticN = int32(len(v) / 3)
-	gl.BindVertexArray(r.staticVAO)
-	gl.BindBuffer(gl.ARRAY_BUFFER, r.staticVBO)
-	if len(v) == 0 {
-		return
-	}
-	gl.BufferData(gl.ARRAY_BUFFER, len(v)*4, gl.Ptr(v), gl.STATIC_DRAW)
-}
-
-// buildStatic gathers the fixed detail: the cubes standing for files. The
-// circles and the lines between folders are the frame, and go to their own
-// buffer so they can carry width and light.
-func (r *renderer) buildStatic(s *scene, c *config) {
-	r.verts = r.verts[:0]
-	for _, d := range s.discs {
-		for _, m := range d.marks {
-			if m.kind == markFile {
-				r.box(m.at, float32(c.Cube))
-			}
-		}
-	}
-	r.setStatic(r.verts)
-	r.verts = r.verts[:0]
-}
-
-// buildFrame uploads the circles and the vertical lines as widened geometry.
-func (r *renderer) buildFrame(s *scene) {
-	r.frame.upload(frameLines(s, r), gl.STATIC_DRAW)
-}
-
-// buildSigns gathers the triangles. They face the camera, so unlike the rest
-// of the frame they have to be rebuilt every frame.
-func (r *renderer) buildSigns(s *scene, c *config, right, up vec3) {
-	r.verts = r.verts[:0]
-	for _, d := range s.discs {
-		for _, m := range d.marks {
-			switch m.kind {
-			case markDir:
-				r.triDown(m.at, float32(c.Tri), right, up)
-			case markUp:
-				r.triUp(m.at, float32(c.Tri), right, up)
-			}
-		}
-	}
-	r.signs.upload(r.verts, gl.DYNAMIC_DRAW)
-	r.verts = r.verts[:0]
-}
-
-func (r *renderer) drawStatic(mvp mat4, c rgba) {
-	if r.staticN == 0 {
-		return
-	}
-	gl.UseProgram(r.lineProg)
-	gl.BindVertexArray(r.staticVAO)
-	gl.UniformMatrix4fv(r.lineMVP, 1, false, &mvp[0])
-	gl.Uniform4f(r.lineColor, c.r, c.g, c.b, c.a)
-	gl.DrawArrays(gl.LINES, 0, r.staticN)
-}
-
-// triUp is the way back out: a triangle pointing at the folder upstairs.
+// triUp is the way back out: pointing up, at the folder above.
 func (r *renderer) triUp(centre vec3, size float32, right, up vec3) {
-	h := size / 2
-	apex := centre.add(up.scale(h))
-	bl := centre.add(right.scale(-h)).add(up.scale(-h))
-	br := centre.add(right.scale(h)).add(up.scale(-h))
-	r.line(bl, br)
-	r.line(br, apex)
-	r.line(apex, bl)
+	r.place(triUpSegs(), centre, size, right, up)
+}
+
+// salt is a file: a circle cut by its horizontal diameter.
+func (r *renderer) salt(centre vec3, size float32, right, up vec3) {
+	r.place(saltSegs(), centre, size, right, up)
 }
 
 // sphere is a wireframe egg: three great circles, one in each plane. Enough
@@ -633,4 +586,10 @@ func fitSize(want, at, line float64) float64 {
 		return at
 	}
 	return at * want / line
+}
+
+// buildFrame uploads the circles and the vertical lines as widened geometry.
+// They never move, so this runs only when the drawing is rebuilt.
+func (r *renderer) buildFrame(s *scene) {
+	r.frame.upload(frameLines(s, r), gl.STATIC_DRAW)
 }
