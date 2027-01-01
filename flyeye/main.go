@@ -65,6 +65,8 @@ func main() {
 	camBack := flag.Float64("cam-back", d.CamBack, "how far behind her the camera sits")
 	camOver := flag.Float64("cam-over", d.CamOver, "how far above her the camera sits")
 	camLead := flag.Float64("cam-lead", d.CamLead, "how far ahead of her the camera looks")
+	drift := flag.Float64("drift", d.Drift, "how far the camera wanders, in world units")
+	driftRate := flag.Float64("drift-speed", d.DriftRate, "how fast the camera wanders")
 	orbitSlow := flag.Float64("orbit-slow", d.OrbitSlow, "slowest egg orbit, in turns a second")
 	orbitFast := flag.Float64("orbit-fast", d.OrbitFast, "fastest egg orbit, in turns a second")
 	lineW := flag.Float64("line-width", d.LineWidth, "pixels across for the circles and the lines down")
@@ -96,7 +98,8 @@ func main() {
 		"area": byArea, "pilot": pilot, "glide": glideFor, "travel": travelFor,
 		"lift": lift, "tri": tri,
 		"file-text": fileText, "step": step, "egg": eggR, "third": third, "body": body, "cam_back": camBack,
-		"cam_over": camOver, "cam_lead": camLead, "orbit_slow": orbitSlow, "orbit_fast": orbitFast, "hex": hexPx, "reveal": revealFor, "shade": shade,
+		"cam_over": camOver, "cam_lead": camLead,
+		"drift": drift, "drift_speed": driftRate, "orbit_slow": orbitSlow, "orbit_fast": orbitFast, "hex": hexPx, "reveal": revealFor, "shade": shade,
 		"line-width": lineW, "glow": glowStr, "blur": blurPx, "rounds": rounds,
 		"bg": bg, "bg-spread": bgSpread, "fog": fog,
 		"gap": gap, "tree": treePx, "log": logPx,
@@ -376,17 +379,6 @@ func main() {
 			g.step(her, float32(dt))
 		}
 
-		// The camera is a child of her node: it is read off her and never
-		// drives her, so the motion is the same motion it always was,
-		// watched from a step behind instead of from inside her head.
-		// A negative cam_back swings it round to face her.
-		cam := her
-		if cfg.Third {
-			c := overShoulder(her, float32(cfg.CamBack),
-				float32(cfg.CamOver), float32(cfg.CamLead))
-			cam = &c
-		}
-
 		// she moves, so her body is handed over again each frame. Drawn only
 		// in the third person: from inside her own head there is nothing to
 		// see but the inside of it.
@@ -402,6 +394,23 @@ func main() {
 		if fh > 0 {
 			aspect = float32(fw) / float32(fh)
 		}
+		// The camera is a child of her node: it is read off her and never
+		// drives her, so the motion is the same motion it always was,
+		// watched from a step behind instead of from inside her head.
+		// A negative cam_back swings it round to face her.
+		cam := her
+		if cfg.Third {
+			c := overShoulder(her, follow{
+				back:   float32(cfg.CamBack),
+				over:   float32(cfg.CamOver),
+				lead:   float32(cfg.CamLead),
+				drift:  float32(cfg.Drift),
+				rate:   float32(cfg.DriftRate),
+				aspect: aspect,
+			}, now)
+			cam = &c
+		}
+
 		mvp := perspective(float32(cfg.Fov)*math.Pi/180, aspect, 0.1, 10000).mul(cam.view())
 
 		// the fog is set once a frame and applies to everything in the world.

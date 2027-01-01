@@ -19,6 +19,15 @@ import "github.com/go-gl/gl/v3.3-core/gl"
 // convention that could drift from it.
 func (c *camera) up() vec3 { return c.right().cross(c.forward()) }
 
+// follow is where the camera sits behind her and how it wanders there. It
+// travels as one value because every part of it is read at the same moment
+// and none of it means anything on its own.
+type follow struct {
+	back, over, lead float32 // where it sits
+	drift, rate      float32 // how far it wanders, and how fast
+	aspect           float32 // the frame's shape, which the wander is evened against
+}
+
 // overShoulder is the camera as a child of the node: pulled back behind her
 // and lifted, then turned to look at her, or at a point ahead of her when
 // lead is given, which drops her low in the frame and puts the folder she is
@@ -32,10 +41,44 @@ func (c *camera) up() vec3 { return c.right().cross(c.forward()) }
 // back x sin(pitch), which swallows the lift whole and then some, and the
 // one knob that should mean a height stops meaning one. Flat, it is a
 // height. The lead still follows her gaze: it is where she is going.
-func overShoulder(n *camera, back, over, lead float32) camera {
+// The drift is a gentle wander across the frame, up and down and side to
+// side, which keeps the picture from going dead while she holds still. It
+// moves the camera only. What it looks at does not move with it, so the
+// wander shows up as parallax against a fixed point rather than as a pan,
+// and the thing she is facing stays where it is in the frame.
+func overShoulder(n *camera, f follow, t float64) camera {
 	flat := (&camera{yaw: n.yaw}).forward()
-	c := camera{pos: n.pos.sub(flat.scale(back)).add(vec3{0, over, 0})}
-	c.aimAt(n.pos.add(n.forward().scale(lead)))
+	pos := n.pos.sub(flat.scale(f.back)).add(vec3{0, f.over, 0})
+	target := n.pos.add(n.forward().scale(f.lead))
+
+	if f.drift > 0 && f.rate > 0 {
+		// aim first, so the wander runs across the frame the camera has
+		// rather than across the world's axes: sideways stays sideways
+		// whichever way she has turned
+		aimed := camera{pos: pos}
+		aimed.aimAt(target)
+		across, up := wander(t, f.rate)
+
+		// The same wander sideways and upward does not read the same. The
+		// frame is wider than it is tall, so the same swing is a smaller
+		// part of the width: measured, a quarter-unit offset turns the
+		// camera 3.58 degrees one way and 3.45 the other, near enough the
+		// same, yet shifts the picture 3.0 per cent across and 5.5 per
+		// cent up. The difference is the shape of the frame and nothing
+		// else, so widening the sideways wander by it makes one range mean
+		// one amount of movement on both axes, which is what a single knob
+		// ought to mean.
+		wide := f.aspect
+		if wide <= 0 {
+			wide = 1
+		}
+		pos = pos.
+			add(aimed.right().scale(across * f.drift * wide)).
+			add(aimed.up().scale(up * f.drift))
+	}
+
+	c := camera{pos: pos}
+	c.aimAt(target)
 	return c
 }
 

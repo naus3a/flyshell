@@ -58,6 +58,8 @@ func newUI(c *config, path string) *ui {
 			{name: "cam_back", kind: kFloat, f: &c.CamBack},
 			{name: "cam_over", kind: kFloat, f: &c.CamOver},
 			{name: "cam_lead", kind: kFloat, f: &c.CamLead},
+			{name: "drift", kind: kFloat, f: &c.Drift},
+			{name: "drift_speed", kind: kFloat, f: &c.DriftRate},
 			{name: "turn", kind: kFloat, f: &c.Glide},
 			{name: "travel", kind: kFloat, f: &c.Travel},
 			{name: "speed", kind: kFloat, f: &c.Speed},

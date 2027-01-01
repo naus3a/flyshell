@@ -36,6 +36,8 @@ type config struct {
 	CamBack   float64 `json:"cam_back"`
 	CamOver   float64 `json:"cam_over"`
 	CamLead   float64 `json:"cam_lead"`
+	Drift     float64 `json:"drift"`
+	DriftRate float64 `json:"drift_speed"`
 	OrbitSlow float64 `json:"orbit_slow"`
 	OrbitFast float64 `json:"orbit_fast"`
 	LineWidth float64 `json:"line_width"`
@@ -78,6 +80,8 @@ func defaults() config {
 		CamBack:   3.2,  // how far behind her the camera sits
 		CamOver:   1.1,  // and how far above
 		CamLead:   0.8,  // how far ahead of her it looks, which drops her in frame
+		Drift:     0.45, // how far the camera wanders from where it sits
+		DriftRate: 0.09, // and how fast, in field units a second
 		OrbitSlow: 0.02, // slowest orbit, in turns a second
 		OrbitFast: 0.06, // fastest orbit, in turns a second
 		LineWidth: 2.5,  // pixels across, for the circles and the lines down
@@ -176,6 +180,10 @@ func (c *config) fromFlags(set map[string]any) {
 				c.CamOver = *v
 			case "cam_lead":
 				c.CamLead = *v
+			case "drift":
+				c.Drift = *v
+			case "drift_speed":
+				c.DriftRate = *v
 			case "orbit_slow":
 				c.OrbitSlow = *v
 			case "orbit_fast":
