@@ -13,46 +13,54 @@ import (
 )
 
 type config struct {
-	Nav       bool    `json:"nav"`
-	Speed     float64 `json:"speed"`
-	Look      float64 `json:"look"`
-	Fov       float64 `json:"fov"`
-	Text      float64 `json:"text"`
-	MinRadius float64 `json:"min_radius"`
-	PerElem   float64 `json:"per_elem"`
-	Pad       float64 `json:"pad"`
-	Jitter    float64 `json:"jitter"`
-	Area      bool    `json:"area"`
-	Lift      float64 `json:"lift"`
-	Tri       float64 `json:"tri"`
-	FileText  float64 `json:"file_text"`
-	Step      float64 `json:"step"`
-	Pilot     bool    `json:"pilot"`
-	Glide     float64 `json:"glide"`
-	Travel    float64 `json:"travel"`
-	Egg       float64 `json:"egg"`
-	Third     bool    `json:"third"`
-	Body      float64 `json:"body"`
-	CamBack   float64 `json:"cam_back"`
-	CamOver   float64 `json:"cam_over"`
-	CamLead   float64 `json:"cam_lead"`
-	Drift     float64 `json:"drift"`
-	DriftRate float64 `json:"drift_speed"`
-	OrbitSlow float64 `json:"orbit_slow"`
-	OrbitFast float64 `json:"orbit_fast"`
-	LineWidth float64 `json:"line_width"`
-	Glow      float64 `json:"glow"`
-	Blur      float64 `json:"blur"`
-	Rounds    float64 `json:"rounds"`
-	Gap       float64 `json:"gap"`
-	Tree      float64 `json:"tree"`
-	Log       float64 `json:"log"`
-	Bg        float64 `json:"bg"`
-	BgSpread  float64 `json:"bg_spread"`
-	Fog       float64 `json:"fog"`
-	Hex       float64 `json:"hex"`
-	Reveal    float64 `json:"reveal"`
-	Shade     float64 `json:"shade"`
+	Nav        bool    `json:"nav"`
+	Speed      float64 `json:"speed"`
+	Look       float64 `json:"look"`
+	Fov        float64 `json:"fov"`
+	Text       float64 `json:"text"`
+	MinRadius  float64 `json:"min_radius"`
+	PerElem    float64 `json:"per_elem"`
+	Pad        float64 `json:"pad"`
+	Jitter     float64 `json:"jitter"`
+	Area       bool    `json:"area"`
+	Lift       float64 `json:"lift"`
+	Tri        float64 `json:"tri"`
+	FileText   float64 `json:"file_text"`
+	Step       float64 `json:"step"`
+	Pilot      bool    `json:"pilot"`
+	Glide      float64 `json:"glide"`
+	Travel     float64 `json:"travel"`
+	Egg        float64 `json:"egg"`
+	Third      bool    `json:"third"`
+	Body       float64 `json:"body"`
+	CamBack    float64 `json:"cam_back"`
+	CamOver    float64 `json:"cam_over"`
+	CamLead    float64 `json:"cam_lead"`
+	Drift      float64 `json:"drift"`
+	DriftRate  float64 `json:"drift_speed"`
+	OrbitSlow  float64 `json:"orbit_slow"`
+	OrbitFast  float64 `json:"orbit_fast"`
+	LineWidth  float64 `json:"line_width"`
+	Glow       float64 `json:"glow"`
+	Blur       float64 `json:"blur"`
+	Rounds     float64 `json:"rounds"`
+	Gap        float64 `json:"gap"`
+	Tree       float64 `json:"tree"`
+	Log        float64 `json:"log"`
+	Bg         float64 `json:"bg"`
+	BgSpread   float64 `json:"bg_spread"`
+	Horizon    float64 `json:"horizon"`
+	Haze       float64 `json:"haze"`
+	Trees      float64 `json:"trees"`
+	TreeCount  float64 `json:"tree_count"`
+	TreeClumps float64 `json:"tree_clumps"`
+	TreeSpread float64 `json:"tree_spread"`
+	TreeWide   float64 `json:"tree_wide"`
+	TreeSeed   float64 `json:"tree_seed"`
+	Fog        float64 `json:"fog"`
+	Hex        float64 `json:"hex"`
+	Reveal     float64 `json:"reveal"`
+	Shade      float64 `json:"shade"`
 }
 
 func defaults() config {
@@ -92,11 +100,19 @@ func defaults() config {
 		// It has to clear the triangle and the name above that, which at the
 		// sizes here comes to tri/2 + file text * 1.2, or about 1.9: this
 		// leaves a little air over that.
-		Gap:      2.2,
-		Tree:     12,  // type size of the tree down the left; 0 hides it
-		Log:      12,  // type size of her log down the right; 0 hides it
-		Bg:       1,   // how much of the ground gradient is laid down; 0 is flat black
-		BgSpread: 1.4, // how quickly it falls off toward the corners
+		Gap:        2.2,
+		Tree:       12,   // type size of the tree down the left; 0 hides it
+		Log:        12,   // type size of her log down the right; 0 hides it
+		Bg:         1,    // how much of the ground gradient is laid down; 0 is flat black
+		BgSpread:   1.4,  // how quickly it falls off toward the corners
+		Horizon:    0.35, // how bright the haze at eye level is; 0 is none
+		Haze:       0.12, // how tall the band is, as a slope of the view ray
+		Trees:      0.8,  // how strongly the distant verticals show; 0 is none
+		TreeClumps: 45,   // knots of verticals round the turn
+		TreeCount:  4,    // verticals in each knot
+		TreeSpread: 2.5,  // how wide a knot is, in degrees
+		TreeWide:   0.05, // half width of one vertical, in degrees: about a pixel
+		TreeSeed:   7,    // change it and a different skyline stands there
 		// the distance at which things are half hidden, in world units; 0
 		// leaves the far end of the tree as bright as the near
 		Fog:    200,
@@ -206,6 +222,22 @@ func (c *config) fromFlags(set map[string]any) {
 				c.Bg = *v
 			case "bg-spread":
 				c.BgSpread = *v
+			case "horizon":
+				c.Horizon = *v
+			case "haze":
+				c.Haze = *v
+			case "trees":
+				c.Trees = *v
+			case "tree-count":
+				c.TreeCount = *v
+			case "tree-clumps":
+				c.TreeClumps = *v
+			case "tree-spread":
+				c.TreeSpread = *v
+			case "tree-wide":
+				c.TreeWide = *v
+			case "tree-seed":
+				c.TreeSeed = *v
 			case "fog":
 				c.Fog = *v
 			case "hex":

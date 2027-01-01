@@ -72,6 +72,14 @@ func main() {
 	lineW := flag.Float64("line-width", d.LineWidth, "pixels across for the circles and the lines down")
 	fog := flag.Float64("fog", d.Fog, "distance at which things are half hidden; 0 for none")
 	bg := flag.Float64("bg", d.Bg, "how much of the ground gradient is laid down; 0 is flat black")
+	horizon := flag.Float64("horizon", d.Horizon, "brightness of the haze at eye level; 0 is none")
+	haze := flag.Float64("haze", d.Haze, "height of the haze band, as a slope of the view ray")
+	trees := flag.Float64("trees", d.Trees, "how strongly the distant verticals show; 0 is none")
+	treeCount := flag.Float64("tree-count", d.TreeCount, "how many verticals in each knot")
+	treeClumps := flag.Float64("tree-clumps", d.TreeClumps, "how many knots of verticals round the turn")
+	treeSpread := flag.Float64("tree-spread", d.TreeSpread, "how wide a knot is, in degrees of bearing")
+	treeWide := flag.Float64("tree-wide", d.TreeWide, "thickness of one vertical, in degrees of bearing")
+	treeSeed := flag.Float64("tree-seed", d.TreeSeed, "which skyline stands there")
 	bgSpread := flag.Float64("bg-spread", d.BgSpread, "how quickly the ground falls off toward the corners")
 	glowStr := flag.Float64("glow", d.Glow, "how much of the blurred frame is laid underneath")
 	blurPx := flag.Float64("blur", d.Blur, "texels per blur tap")
@@ -101,7 +109,10 @@ func main() {
 		"cam_over": camOver, "cam_lead": camLead,
 		"drift": drift, "drift_speed": driftRate, "orbit_slow": orbitSlow, "orbit_fast": orbitFast, "hex": hexPx, "reveal": revealFor, "shade": shade,
 		"line-width": lineW, "glow": glowStr, "blur": blurPx, "rounds": rounds,
-		"bg": bg, "bg-spread": bgSpread, "fog": fog,
+		"bg": bg, "bg-spread": bgSpread, "horizon": horizon, "haze": haze, "trees": trees,
+		"tree-count": treeCount, "tree-clumps": treeClumps,
+		"tree-spread": treeSpread, "tree-wide": treeWide,
+		"tree-seed": treeSeed, "fog": fog,
 		"gap": gap, "tree": treePx, "log": logPx,
 	})
 	if found {
@@ -293,6 +304,21 @@ func main() {
 	if err != nil {
 		die(err)
 	}
+	// the skyline is laid out once and handed over once; it is rebaked only
+	// when one of the settings that shapes it is typed into
+	baked := struct{ clumps, n, spread, wide, seed float64 }{}
+	rebake := func() {
+		want := struct{ clumps, n, spread, wide, seed float64 }{
+			cfg.TreeClumps, cfg.TreeCount, cfg.TreeSpread, cfg.TreeWide, cfg.TreeSeed}
+		if want == baked && gw.skyTex != 0 {
+			return
+		}
+		baked = want
+		gw.uploadSkyline(bakeSkyline(int(cfg.TreeClumps), int(cfg.TreeCount),
+			float32(cfg.TreeSpread), float32(cfg.TreeWide), uint64(cfg.TreeSeed)))
+	}
+	rebake()
+
 	tv := newTreeView(t)
 	var lv logView
 
@@ -452,7 +478,18 @@ func main() {
 
 		// the ground is laid on the window first, then the glow is added
 		// over it, so the gradient shows through wherever the glow is dark
-		gw.background(fw, fh, float32(cfg.Bg), float32(cfg.BgSpread), aspect)
+		gw.background(fw, fh, sky{
+			strength: float32(cfg.Bg),
+			spread:   float32(cfg.BgSpread),
+			aspect:   aspect,
+			tanHalf:  float32(math.Tan(cfg.Fov * math.Pi / 180 / 2)),
+			horizon:  float32(cfg.Horizon),
+			haze:     float32(cfg.Haze),
+			trees:    float32(cfg.Trees),
+			fwd:      cam.forward(),
+			right:    camRight,
+			up:       camUp,
+		})
 		if lit {
 			gw.composite(fw, fh, float32(cfg.Glow))
 		}

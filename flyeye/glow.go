@@ -47,6 +47,14 @@ in vec2 vUV;
 uniform float uStrength;
 uniform float uSpread;
 uniform float uAspect;
+uniform float uHorizon;
+uniform float uHaze;
+uniform float uTanHalf;
+uniform vec3 uFwd;
+uniform vec3 uRight;
+uniform vec3 uUp;
+uniform sampler2D uSky;
+uniform float uTrees;
 out vec4 fragColor;
 void main() {
 	// a true circle rather than an ellipse stretched to the window, measured
@@ -55,8 +63,50 @@ void main() {
 	float r = clamp(length(d) / length(vec2(uAspect, 1.0) * 0.5), 0.0, 1.0);
 
 	vec3 core = vec3(0.039, 0.051, 0.078); // a cold near-black
-	vec3 rim = vec3(0.0);
-	fragColor = vec4(mix(core, rim, pow(r, uSpread)) * uStrength, 1.0);
+	float vign = 1.0 - pow(r, uSpread);    // one in the middle, nought at the corner
+	vec3 col = core * vign;
+
+	if (uHorizon > 0.0) {
+		// the ray this pixel looks along, rebuilt from the camera's frame
+		vec2 ndc = vUV * 2.0 - 1.0;
+		vec3 dir = normalize(uFwd
+			+ uRight * (ndc.x * uTanHalf * uAspect)
+			+ uUp * (ndc.y * uTanHalf));
+
+		// An endless flat plane puts its horizon at eye level whatever the
+		// height you watch it from, which is exactly where the ray stops
+		// rising. So the band needs nothing but the ray: it lies down and
+		// tips as she does, with no horizon height to set and nothing to
+		// keep in step with where the tree happens to be.
+		float h = dir.y;
+		float band = exp(-(h * h) / max(uHaze * uHaze, 1e-6));
+
+		// and a little more light under the line than over it, because the
+		// world is down there and the emptiness is up
+		float under = smoothstep(0.0, -uHaze * 2.0, h) * 0.35;
+
+		// held back toward the corners so it sits inside the vignette
+		// instead of lying on top of it
+		vec3 haze = vec3(0.16, 0.21, 0.30);
+		col += haze * (band + under) * uHorizon * mix(0.45, 1.0, vign);
+
+		if (uTrees > 0.0) {
+			// The bearing the eye looks along, which is the only thing a
+			// far vertical's place on the screen depends on. One fetch
+			// answers for every vertical at that bearing, so the count
+			// costs nothing here; it was all paid at startup.
+			float bearing = atan(dir.x, dir.z);
+			float mass = texture(uSky, vec2(bearing * 0.15915494 + 0.5, 0.5)).r;
+
+			// No fall-off with height. A line that far off runs the whole
+			// way up the frame, and anything else leaves a bare band
+			// across the top. Verticals converging on the zenith as she
+			// looks up is what they really do.
+			col += haze * mass * uTrees * mix(0.45, 1.0, vign);
+		}
+	}
+
+	fragColor = vec4(col * uStrength, 1.0);
 }
 ` + "\x00"
 
@@ -81,8 +131,12 @@ type glow struct {
 	compProg         uint32
 	compTex, compStr int32
 
-	bgProg                    uint32
-	bgStr, bgSpread, bgAspect int32
+	bgProg                       uint32
+	bgStr, bgSpread, bgAspect    int32
+	bgHorizon, bgHaze, bgTanHalf int32
+	bgFwd, bgRight, bgUp         int32
+	bgSky, bgTrees               int32
+	skyTex                       uint32
 }
 
 const glowDivisor = 2 // the glow is worked out at half the window's size
@@ -114,6 +168,14 @@ func newGlow() (*glow, error) {
 	g.bgStr = gl.GetUniformLocation(g.bgProg, gl.Str("uStrength\x00"))
 	g.bgSpread = gl.GetUniformLocation(g.bgProg, gl.Str("uSpread\x00"))
 	g.bgAspect = gl.GetUniformLocation(g.bgProg, gl.Str("uAspect\x00"))
+	g.bgHorizon = gl.GetUniformLocation(g.bgProg, gl.Str("uHorizon\x00"))
+	g.bgHaze = gl.GetUniformLocation(g.bgProg, gl.Str("uHaze\x00"))
+	g.bgTanHalf = gl.GetUniformLocation(g.bgProg, gl.Str("uTanHalf\x00"))
+	g.bgFwd = gl.GetUniformLocation(g.bgProg, gl.Str("uFwd\x00"))
+	g.bgRight = gl.GetUniformLocation(g.bgProg, gl.Str("uRight\x00"))
+	g.bgUp = gl.GetUniformLocation(g.bgProg, gl.Str("uUp\x00"))
+	g.bgSky = gl.GetUniformLocation(g.bgProg, gl.Str("uSky\x00"))
+	g.bgTrees = gl.GetUniformLocation(g.bgProg, gl.Str("uTrees\x00"))
 
 	// one triangle strip covering the screen, in clip space already
 	quad := []float32{-1, -1, 1, -1, -1, 1, 1, 1}
@@ -202,7 +264,18 @@ func (g *glow) blur(rounds int, radius float32) {
 // background clears the window and lays the gradient down. It always runs, so
 // it is also what clears the screen: at a strength of zero it simply draws
 // black, which is what a bare clear would have done anyway.
-func (g *glow) background(w, h int, strength, spread, aspect float32) {
+// sky is everything the ground pass needs. It travels as one value because
+// the horizon is only correct when the frame it is rebuilt from is the frame
+// the world is being drawn with, and splitting them invites the two to drift.
+type sky struct {
+	strength, spread float32
+	aspect, tanHalf  float32
+	horizon, haze    float32
+	trees            float32
+	fwd, right, up   vec3
+}
+
+func (g *glow) background(w, h int, s sky) {
 	gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
 	gl.Viewport(0, 0, int32(w), int32(h))
 	gl.ClearColor(0, 0, 0, 1)
@@ -212,9 +285,19 @@ func (g *glow) background(w, h int, strength, spread, aspect float32) {
 	gl.Disable(gl.BLEND) // the ground is written, not mixed into anything
 	gl.UseProgram(g.bgProg)
 	gl.BindVertexArray(g.quadVAO)
-	gl.Uniform1f(g.bgStr, strength)
-	gl.Uniform1f(g.bgSpread, spread)
-	gl.Uniform1f(g.bgAspect, aspect)
+	gl.Uniform1f(g.bgStr, s.strength)
+	gl.Uniform1f(g.bgSpread, s.spread)
+	gl.Uniform1f(g.bgAspect, s.aspect)
+	gl.Uniform1f(g.bgHorizon, s.horizon)
+	gl.Uniform1f(g.bgHaze, s.haze)
+	gl.Uniform1f(g.bgTanHalf, s.tanHalf)
+	gl.Uniform3f(g.bgFwd, s.fwd.x, s.fwd.y, s.fwd.z)
+	gl.Uniform3f(g.bgRight, s.right.x, s.right.y, s.right.z)
+	gl.Uniform3f(g.bgUp, s.up.x, s.up.y, s.up.z)
+	gl.Uniform1f(g.bgTrees, s.trees)
+	gl.ActiveTexture(gl.TEXTURE0)
+	gl.BindTexture(gl.TEXTURE_2D, g.skyTex)
+	gl.Uniform1i(g.bgSky, 0)
 	gl.DrawArrays(gl.TRIANGLE_STRIP, 0, 4)
 	gl.Enable(gl.BLEND)
 }

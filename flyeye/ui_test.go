@@ -36,6 +36,9 @@ func TestRowsDoNotOverlap(t *testing.T) {
 	type box struct{ x, y, w, h float32 }
 	var boxes []box
 	for i := range u.items {
+		if u.items[i].head {
+			continue // a heading has no box
+		}
 		x, y, w, h := u.fieldRect(i)
 		boxes = append(boxes, box{x, y, w, h})
 	}
@@ -318,6 +321,9 @@ func TestColumnsDoNotOverlap(t *testing.T) {
 	type box struct{ x, y, w, h float32 }
 	var boxes []box
 	for i := range u.items {
+		if u.items[i].head {
+			continue // a heading has no box
+		}
 		x, y, w, h := u.fieldRect(i)
 		boxes = append(boxes, box{x, y, w, h})
 	}
@@ -344,7 +350,7 @@ func TestClickFindsRowsInLaterColumns(t *testing.T) {
 	// the last knob is certainly not in the first column
 	last := len(u.items) - 1
 	for i := range u.items {
-		if u.items[i].kind != kFloat {
+		if u.items[i].head || u.items[i].kind != kFloat {
 			continue
 		}
 		last = i
@@ -354,5 +360,161 @@ func TestClickFindsRowsInLaterColumns(t *testing.T) {
 	}
 	if !u.clickRow(last) || u.focus != last {
 		t.Fatalf("clicking row %d in a later column missed: focus is %d", last, u.focus)
+	}
+}
+
+// ---- the groups ----
+
+// A heading announces a group, so it may not be the last row of a column
+// with its group starting over in the next one along.
+func TestHeadingsAreNeverOrphaned(t *testing.T) {
+	c := defaults()
+	for _, h := range []float32{200, 300, 400, 600, 900, 1400, 2000} {
+		for _, px := range []float32{6, 9, 13, 20} {
+			u := newUI(&c, "/tmp/x.json")
+			u.px, u.h, u.w, u.open = px, h, 4000, true
+			u.placedPer = -1
+			per := u.perCol()
+			if per < 2 {
+				continue // one row a column: nothing to orphan it from
+			}
+			for i := range u.items {
+				if !u.items[i].head {
+					continue
+				}
+				u.place()
+				if u.places[i][1] == per-1 {
+					t.Fatalf("h=%v px=%v: heading %q sits at the foot of its column",
+						h, px, u.items[i].name)
+				}
+				// and the row after it must be in the same column
+				if i+1 < len(u.items) && u.places[i+1][0] != u.places[i][0] {
+					t.Fatalf("h=%v px=%v: heading %q is cut off from %q",
+						h, px, u.items[i].name, u.items[i+1].name)
+				}
+			}
+		}
+	}
+}
+
+// Every setting carries its group's colour, and every group has one.
+func TestEveryRowIsInAGroup(t *testing.T) {
+	u := openUI()
+	if len(u.items) == 0 {
+		t.Fatal("no rows at all")
+	}
+	var heads int
+	for i, it := range u.items {
+		if it.tint == (rgba{}) {
+			t.Fatalf("row %d (%q) has no group colour", i, it.name)
+		}
+		if it.head {
+			heads++
+			if it.f != nil || it.b != nil {
+				t.Fatalf("heading %q is bound to a setting", it.name)
+			}
+			if i+1 >= len(u.items) || u.items[i+1].head {
+				t.Fatalf("heading %q has no rows under it", it.name)
+			}
+		}
+	}
+	if heads < 2 {
+		t.Fatalf("%d headings: the rows are not grouped", heads)
+	}
+	// the first row must be a heading, or the rows above the first one
+	// belong to no group the eye can see
+	if !u.items[0].head {
+		t.Fatalf("the panel opens with %q, not a heading", u.items[0].name)
+	}
+}
+
+// Groups must be distinguishable, which means no two may share a colour.
+func TestGroupColoursAreDistinct(t *testing.T) {
+	u := openUI()
+	seen := map[rgba]string{}
+	for i, it := range u.items {
+		if !it.head {
+			continue
+		}
+		if was, ok := seen[it.tint]; ok {
+			t.Fatalf("%q and %q share a colour", was, it.name)
+		}
+		seen[it.tint] = it.name
+		// and every row under it must carry that same colour
+		for j := i + 1; j < len(u.items) && !u.items[j].head; j++ {
+			if u.items[j].tint != it.tint {
+				t.Fatalf("%q is under %q but carries another colour",
+					u.items[j].name, it.name)
+			}
+		}
+	}
+}
+
+// A heading is not a control: it cannot be clicked and Tab steps over it.
+func TestHeadingsAreNotControls(t *testing.T) {
+	u := openUI()
+	for i, it := range u.items {
+		if !it.head {
+			continue
+		}
+		if _, _, w, h := u.fieldRect(i); w != 0 || h != 0 {
+			t.Fatalf("heading %q has a box of %vx%v", it.name, w, h)
+		}
+		if u.clickRow(i) {
+			t.Fatalf("heading %q consumed a click", it.name)
+		}
+		if u.focus == i {
+			t.Fatalf("heading %q took focus", it.name)
+		}
+	}
+	// tabbing from the last field of a group must reach the next group's
+	// first field, not stop on its heading
+	u.focus = u.rowOf("fov")
+	u.buf = trim(u.cfg.Fov)
+	u.next()
+	if u.focus >= 0 && u.items[u.focus].head {
+		t.Fatalf("Tab landed on the heading %q", u.items[u.focus].name)
+	}
+	if u.focus != u.rowOf("min radius") {
+		got := "nothing"
+		if u.focus >= 0 {
+			got = u.items[u.focus].name
+		}
+		t.Fatalf("Tab went from the end of one group to %q", got)
+	}
+}
+
+// A group that fits in a column is not cut across two.
+func TestGroupsAreNotSplitAcrossColumns(t *testing.T) {
+	c := defaults()
+	for _, h := range []float32{300, 400, 600, 900, 1080, 1600} {
+		for _, px := range []float32{6, 9, 13, 20} {
+			u := newUI(&c, "/tmp/x.json")
+			u.px, u.h, u.w, u.open = px, h, 6000, true
+			u.placedPer = -1
+			per := u.perCol()
+			u.place()
+
+			for i := range u.items {
+				if !u.items[i].head {
+					continue
+				}
+				n := 1
+				for j := i + 1; j < len(u.items) && !u.items[j].head; j++ {
+					n++
+				}
+				if n > per {
+					continue // taller than a column: it has to flow
+				}
+				for j := i; j < i+n; j++ {
+					if u.places[j][0] != u.places[i][0] {
+						t.Fatalf("h=%v px=%v: group %q (%d rows, %d fit a column) "+
+							"is split between columns %d and %d",
+							h, px, u.items[i].name, n, per,
+							u.places[i][0], u.places[j][0])
+					}
+				}
+			}
+		}
 	}
 }
