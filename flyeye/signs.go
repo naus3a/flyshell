@@ -28,6 +28,7 @@ uniform float uWidth;
 uniform float uSize;
 uniform vec3 uRight;
 uniform vec3 uUp;
+out float vDist;
 
 vec3 lift(vec2 p) {
 	return aCentre + uRight * (p.x * uSize) + uUp * (p.y * uSize);
@@ -48,6 +49,7 @@ void main() {
 
 	pa.xy += nrm * (uWidth * 0.5) * aSide / halfRes * pa.w;
 	gl_Position = pa;
+	vDist = pa.w;
 }
 ` + "\x00"
 
@@ -206,6 +208,7 @@ func (r *renderer) drawSigns(mvp mat4, c rgba, width, size float32, right, up ve
 	gl.Uniform3f(r.signRight, right.x, right.y, right.z)
 	gl.Uniform3f(r.signUp, up.x, up.y, up.z)
 	gl.Uniform4f(r.signColor, c.r, c.g, c.b, c.a)
+	gl.Uniform1f(r.signFog, r.fog)
 
 	for _, s := range []*signBuf{&r.signFolder, &r.signBack, &r.signFile} {
 		if s.count == 0 {
@@ -229,9 +232,11 @@ uniform mat4 uMVP;
 uniform float uSize;
 uniform vec3 uRight;
 uniform vec3 uUp;
+out float vDist;
 void main() {
 	vec3 w = aCentre + uRight * (aPos.x * uSize) + uUp * (aPos.y * uSize);
 	gl_Position = uMVP * vec4(w, 1.0);
+	vDist = gl_Position.w;
 }
 ` + "\x00"
 
@@ -336,6 +341,7 @@ func (r *renderer) drawEggs(mvp mat4, c rgba, width, size float32, right, up vec
 		gl.Uniform3f(r.signRight, right.x, right.y, right.z)
 		gl.Uniform3f(r.signUp, up.x, up.y, up.z)
 		gl.Uniform4f(r.signColor, c.r, c.g, c.b, c.a)
+		gl.Uniform1f(r.signFog, r.fog)
 		gl.BindVertexArray(r.eggRing.vao)
 		gl.DrawArraysInstanced(gl.TRIANGLES, 0, r.eggRing.verts, r.eggRing.count)
 	}
@@ -346,6 +352,7 @@ func (r *renderer) drawEggs(mvp mat4, c rgba, width, size float32, right, up vec
 		gl.Uniform3f(r.fillRight, right.x, right.y, right.z)
 		gl.Uniform3f(r.fillUp, up.x, up.y, up.z)
 		gl.Uniform4f(r.fillColor, c.r, c.g, c.b, c.a)
+		gl.Uniform1f(r.fillFog, r.fog)
 		gl.BindVertexArray(r.eggDisc.vao)
 		gl.DrawArraysInstanced(gl.TRIANGLES, 0, r.eggDisc.verts, r.eggDisc.count)
 	}

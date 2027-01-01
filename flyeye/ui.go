@@ -70,6 +70,7 @@ func newUI(c *config, path string) *ui {
 			{name: "log", kind: kFloat, f: &c.Log},
 			{name: "line gap", kind: kFloat, f: &c.Gap, layout: true},
 			{name: "line width", kind: kFloat, f: &c.LineWidth},
+			{name: "fog", kind: kFloat, f: &c.Fog},
 			{name: "background", kind: kFloat, f: &c.Bg},
 			{name: "bg spread", kind: kFloat, f: &c.BgSpread},
 			{name: "glow", kind: kFloat, f: &c.Glow},

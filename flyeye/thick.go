@@ -18,6 +18,7 @@ layout(location = 2) in float aSide;
 uniform mat4 uMVP;
 uniform vec2 uRes;
 uniform float uWidth;
+out float vDist;
 void main() {
 	vec4 pa = uMVP * vec4(aPos, 1.0);
 	vec4 pb = uMVP * vec4(aOther, 1.0);
@@ -34,6 +35,7 @@ void main() {
 
 	pa.xy += nrm * (uWidth * 0.5) * aSide / halfRes * pa.w;
 	gl_Position = pa;
+	vDist = pa.w;
 }
 ` + "\x00"
 
@@ -130,6 +132,7 @@ func (r *renderer) drawThick(t *thickBuf, mvp mat4, c rgba, width float32) {
 	gl.Uniform2f(r.thickRes, float32(r.w), float32(r.h))
 	gl.Uniform1f(r.thickWidth, width)
 	gl.Uniform4f(r.thickColor, c.r, c.g, c.b, c.a)
+	gl.Uniform1f(r.thickFog, r.fog)
 	gl.DrawArrays(gl.TRIANGLES, 0, t.n)
 }
 

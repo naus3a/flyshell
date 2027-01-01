@@ -39,6 +39,7 @@ type config struct {
 	Log       float64 `json:"log"`
 	Bg        float64 `json:"bg"`
 	BgSpread  float64 `json:"bg_spread"`
+	Fog       float64 `json:"fog"`
 }
 
 func defaults() config {
@@ -73,6 +74,9 @@ func defaults() config {
 		Log:      12,  // type size of her log down the right; 0 hides it
 		Bg:       1,   // how much of the ground gradient is laid down; 0 is flat black
 		BgSpread: 1.4, // how quickly it falls off toward the corners
+		// the distance at which things are half hidden, in world units; 0
+		// leaves the far end of the tree as bright as the near
+		Fog: 200,
 	}
 }
 
@@ -158,6 +162,8 @@ func (c *config) fromFlags(set map[string]any) {
 				c.Bg = *v
 			case "bg-spread":
 				c.BgSpread = *v
+			case "fog":
+				c.Fog = *v
 			}
 		case *bool:
 			switch f.Name {

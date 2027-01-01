@@ -17,16 +17,23 @@ import (
 const lineVert = `#version 330 core
 layout(location = 0) in vec3 aPos;
 uniform mat4 uMVP;
+out float vDist;
 void main() {
 	gl_Position = uMVP * vec4(aPos, 1.0);
+	vDist = gl_Position.w;
 }
 ` + "\x00"
 
+// Every program that draws lines or fills shares this, so the fog is written
+// once. vDist is the clip-space w, which for our perspective matrix is the
+// distance along the view axis: the depth is already there to be read.
 const lineFrag = `#version 330 core
+in float vDist;
 uniform vec4 uColor;
+uniform float uFog;
 out vec4 fragColor;
 void main() {
-	fragColor = uColor;
+	fragColor = vec4(uColor.rgb, uColor.a * exp2(-vDist * uFog));
 }
 ` + "\x00"
 
@@ -35,20 +42,25 @@ layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec2 aUV;
 uniform mat4 uMVP;
 out vec2 vUV;
+out float vDist;
 void main() {
 	vUV = aUV;
 	gl_Position = uMVP * vec4(aPos, 1.0);
+	vDist = gl_Position.w;
 }
 ` + "\x00"
 
 const textFrag = `#version 330 core
 in vec2 vUV;
+in float vDist;
 uniform vec4 uColor;
+uniform float uFog;
 uniform sampler2D uTex;
 out vec4 fragColor;
 void main() {
 	// the atlas holds coverage, which becomes alpha: no shading anywhere
-	fragColor = vec4(uColor.rgb, uColor.a * texture(uTex, vUV).r);
+	fragColor = vec4(uColor.rgb,
+		uColor.a * texture(uTex, vUV).r * exp2(-vDist * uFog));
 }
 ` + "\x00"
 
@@ -70,15 +82,15 @@ var (
 )
 
 type renderer struct {
-	lineProg, lineVAO, lineVBO uint32
-	lineMVP, lineColor         int32
-	verts                      []float32 // x,y,z
+	lineProg, lineVAO, lineVBO  uint32
+	lineMVP, lineColor, lineFog int32
+	verts                       []float32 // x,y,z
 
-	textProg, textVAO           uint32
-	textPosVBO, textUVVBO, tex  uint32
-	textMVP, textColor, textTex int32
-	tpos                        []float32 // x,y,z
-	tuv                         []float32 // u,v
+	textProg, textVAO                    uint32
+	textPosVBO, textUVVBO, tex           uint32
+	textMVP, textColor, textTex, textFog int32
+	tpos                                 []float32 // x,y,z
+	tuv                                  []float32 // u,v
 
 	// the rings, the cubes and the vertical lines never move: they are
 	// uploaded once and drawn with no work on the processor at all. Only the
@@ -88,20 +100,20 @@ type renderer struct {
 
 	// the structure of the drawing, carried as triangles so it can have
 	// width, and drawn again into the glow buffer
-	thickProg                                  uint32
-	thickMVP, thickRes, thickWidth, thickColor int32
-	frame                                      thickBuf
+	thickProg                                            uint32
+	thickMVP, thickRes, thickWidth, thickColor, thickFog int32
+	frame                                                thickBuf
 
 	signProg                              uint32
 	signMVP, signRes, signWidth, signSize int32
-	signRight, signUp, signColor          int32
+	signRight, signUp, signColor, signFog int32
 	signFolder, signBack, signFile        signBuf
 	eggRing                               signBuf
 
-	fillProg                     uint32
-	fillMVP, fillSize            int32
-	fillRight, fillUp, fillColor int32
-	eggDisc                      fillBuf
+	fillProg                              uint32
+	fillMVP, fillSize                     int32
+	fillRight, fillUp, fillColor, fillFog int32
+	eggDisc                               fillBuf
 
 	// One atlas per type size. Text drawn on the screen at a fixed size is
 	// rasterised at exactly that size, so a texel is a pixel and the glyphs
@@ -110,6 +122,11 @@ type renderer struct {
 	fontName string
 	atlases  map[int]*atlas
 	bad      map[int]bool // sizes that would not rasterise, so they are not retried
+
+	// 1 / the distance at which things are half hidden, or 0 for none. The
+	// panels set this to zero before they draw: they are flat on the screen,
+	// where there is no distance to fade over.
+	fog float32
 
 	face *typeface
 	w, h int
@@ -187,6 +204,7 @@ func newRenderer(fontName string, worldPx float64) (*renderer, error) {
 	gl.UseProgram(r.lineProg)
 	r.lineMVP = gl.GetUniformLocation(r.lineProg, gl.Str("uMVP\x00"))
 	r.lineColor = gl.GetUniformLocation(r.lineProg, gl.Str("uColor\x00"))
+	r.lineFog = gl.GetUniformLocation(r.lineProg, gl.Str("uFog\x00"))
 
 	gl.GenVertexArrays(1, &r.eggVAO)
 	gl.BindVertexArray(r.eggVAO)
@@ -203,6 +221,7 @@ func newRenderer(fontName string, worldPx float64) (*renderer, error) {
 	r.thickRes = gl.GetUniformLocation(r.thickProg, gl.Str("uRes\x00"))
 	r.thickWidth = gl.GetUniformLocation(r.thickProg, gl.Str("uWidth\x00"))
 	r.thickColor = gl.GetUniformLocation(r.thickProg, gl.Str("uColor\x00"))
+	r.thickFog = gl.GetUniformLocation(r.thickProg, gl.Str("uFog\x00"))
 	r.frame = r.newThick()
 
 	if r.signProg, err = link(signVert, lineFrag); err != nil {
@@ -216,7 +235,7 @@ func newRenderer(fontName string, worldPx float64) (*renderer, error) {
 		{"uMVP", &r.signMVP}, {"uRes", &r.signRes},
 		{"uWidth", &r.signWidth}, {"uSize", &r.signSize},
 		{"uRight", &r.signRight}, {"uUp", &r.signUp},
-		{"uColor", &r.signColor},
+		{"uColor", &r.signColor}, {"uFog", &r.signFog},
 	} {
 		*u.at = gl.GetUniformLocation(r.signProg, gl.Str(u.name+"\x00"))
 	}
@@ -235,7 +254,7 @@ func newRenderer(fontName string, worldPx float64) (*renderer, error) {
 	}{
 		{"uMVP", &r.fillMVP}, {"uSize", &r.fillSize},
 		{"uRight", &r.fillRight}, {"uUp", &r.fillUp},
-		{"uColor", &r.fillColor},
+		{"uColor", &r.fillColor}, {"uFog", &r.fillFog},
 	} {
 		*u.at = gl.GetUniformLocation(r.fillProg, gl.Str(u.name+"\x00"))
 	}
@@ -261,6 +280,7 @@ func newRenderer(fontName string, worldPx float64) (*renderer, error) {
 	r.textMVP = gl.GetUniformLocation(r.textProg, gl.Str("uMVP\x00"))
 	r.textColor = gl.GetUniformLocation(r.textProg, gl.Str("uColor\x00"))
 	r.textTex = gl.GetUniformLocation(r.textProg, gl.Str("uTex\x00"))
+	r.textFog = gl.GetUniformLocation(r.textProg, gl.Str("uFog\x00"))
 	gl.Uniform1i(r.textTex, 0)
 
 	gl.Enable(gl.DEPTH_TEST)
@@ -375,6 +395,7 @@ func (r *renderer) flushLines(mvp mat4, c rgba) {
 	gl.BufferData(gl.ARRAY_BUFFER, len(r.verts)*4, gl.Ptr(r.verts), gl.STREAM_DRAW)
 	gl.UniformMatrix4fv(r.lineMVP, 1, false, &mvp[0])
 	gl.Uniform4f(r.lineColor, c.r, c.g, c.b, c.a)
+	gl.Uniform1f(r.lineFog, r.fog)
 	gl.DrawArrays(gl.LINES, 0, int32(len(r.verts)/3))
 	r.verts = r.verts[:0]
 }
@@ -395,6 +416,7 @@ func (r *renderer) flushText(mvp mat4, c rgba) {
 
 	gl.UniformMatrix4fv(r.textMVP, 1, false, &mvp[0])
 	gl.Uniform4f(r.textColor, c.r, c.g, c.b, c.a)
+	gl.Uniform1f(r.textFog, r.fog)
 	gl.DrawArrays(gl.TRIANGLES, 0, int32(len(r.tpos)/3))
 	r.tpos = r.tpos[:0]
 	r.tuv = r.tuv[:0]

@@ -60,6 +60,7 @@ func main() {
 	glideFor := flag.Float64("glide", d.Glide, "seconds to ease from one perch to the next")
 	eggR := flag.Float64("egg", d.Egg, "radius of one egg")
 	lineW := flag.Float64("line-width", d.LineWidth, "pixels across for the circles and the lines down")
+	fog := flag.Float64("fog", d.Fog, "distance at which things are half hidden; 0 for none")
 	bg := flag.Float64("bg", d.Bg, "how much of the ground gradient is laid down; 0 is flat black")
 	bgSpread := flag.Float64("bg-spread", d.BgSpread, "how quickly the ground falls off toward the corners")
 	glowStr := flag.Float64("glow", d.Glow, "how much of the blurred frame is laid underneath")
@@ -85,7 +86,7 @@ func main() {
 		"lift": lift, "tri": tri,
 		"file-text": fileText, "step": step, "egg": eggR,
 		"line-width": lineW, "glow": glowStr, "blur": blurPx, "rounds": rounds,
-		"bg": bg, "bg-spread": bgSpread,
+		"bg": bg, "bg-spread": bgSpread, "fog": fog,
 		"gap": gap, "tree": treePx, "log": logPx,
 	})
 	if found {
@@ -359,6 +360,14 @@ func main() {
 		}
 		mvp := perspective(float32(cfg.Fov)*math.Pi/180, aspect, 0.1, 10000).mul(cam.view())
 
+		// the fog is set once a frame and applies to everything in the world.
+		// It is held as one over the half distance so that nought can mean
+		// none, with no test in the shader.
+		r.fog = 0
+		if cfg.Fog > 0 {
+			r.fog = float32(1 / cfg.Fog)
+		}
+
 		// the marks on the rings face the camera, but only their frame does:
 		// where they stand was uploaded when the drawing was built
 		camRight := cam.right()
@@ -399,7 +408,8 @@ func main() {
 
 		paint(r, mvp, sc, cam, &cfg, worldPx)
 
-		// the tree sits on top of the space, in screen pixels
+		// the tree and the log are flat on the screen: no distance, no fog
+		r.fog = 0
 		r.overlayOn()
 		tv.follow(int((float32(fh)-float32(cfg.Tree)*2.4)/(float32(cfg.Tree)*1.5)),
 			facing, place)
