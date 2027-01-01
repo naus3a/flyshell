@@ -40,6 +40,9 @@ type config struct {
 	Bg        float64 `json:"bg"`
 	BgSpread  float64 `json:"bg_spread"`
 	Fog       float64 `json:"fog"`
+	Hex       float64 `json:"hex"`
+	Reveal    float64 `json:"reveal"`
+	Shade     float64 `json:"shade"`
 }
 
 func defaults() config {
@@ -76,7 +79,10 @@ func defaults() config {
 		BgSpread: 1.4, // how quickly it falls off toward the corners
 		// the distance at which things are half hidden, in world units; 0
 		// leaves the far end of the tree as bright as the near
-		Fog: 200,
+		Fog:    200,
+		Hex:    1.1,  // world height of a line in the readout beside a file
+		Reveal: 0.12, // seconds for a readout to open, and to close again
+		Shade:  0.7,  // how opaque the readout's backing is; 0 leaves it bare
 	}
 }
 
@@ -164,6 +170,12 @@ func (c *config) fromFlags(set map[string]any) {
 				c.BgSpread = *v
 			case "fog":
 				c.Fog = *v
+			case "hex":
+				c.Hex = *v
+			case "reveal":
+				c.Reveal = *v
+			case "shade":
+				c.Shade = *v
 			}
 		case *bool:
 			switch f.Name {

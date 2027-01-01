@@ -573,3 +573,51 @@ func fitSize(want, at, line float64) float64 {
 func (r *renderer) buildFrame(s *scene) {
 	r.frame.upload(frameLines(s, r), gl.STATIC_DRAW)
 }
+
+// worldText writes a string in the world, left aligned at a point, on a quad
+// turned to face the camera. Unlike label it does not centre, so a column of
+// rows lines up down its left edge. The two scales are separate so that a
+// panel can be squashed vertically as it opens and closes.
+func (r *renderer) worldText(at vec3, s string, right, up vec3, sx, sy float32) {
+	t := r.face
+	pen := float32(0)
+	for i := 0; i < len(s); i++ {
+		g := t.at(s[i])
+		x0 := pen + float32(g.offX)
+		x1 := x0 + float32(t.cellW)
+		y0 := -float32(g.offY)
+		y1 := y0 - float32(t.cellH)
+		pen += float32(g.advance)
+
+		// x and y scale apart, so a panel can open and close vertically
+		corner := func(x, y float32) vec3 {
+			return at.add(right.scale(x * sx)).add(up.scale(y * sy))
+		}
+		tl, tr := corner(x0, y0), corner(x1, y0)
+		bl, br := corner(x0, y1), corner(x1, y1)
+
+		r.tpos = append(r.tpos,
+			tl.x, tl.y, tl.z, bl.x, bl.y, bl.z, br.x, br.y, br.z,
+			tl.x, tl.y, tl.z, br.x, br.y, br.z, tr.x, tr.y, tr.z)
+		r.tuv = append(r.tuv,
+			g.u0, g.v0, g.u0, g.v1, g.u1, g.v1,
+			g.u0, g.v0, g.u1, g.v1, g.u1, g.v0)
+	}
+}
+
+// worldRect fills a rectangle in the world, turned to face the camera, with
+// at as its top left corner. It borrows the atlas's one filled cell, so it
+// goes in the same batch as the text it sits behind.
+func (r *renderer) worldRect(at vec3, w, h float32, right, up vec3) {
+	u0, v0, u1, v1 := r.face.solid()
+	tl := at
+	tr := at.add(right.scale(w))
+	bl := at.add(up.scale(-h))
+	br := bl.add(right.scale(w))
+	r.tpos = append(r.tpos,
+		tl.x, tl.y, tl.z, bl.x, bl.y, bl.z, br.x, br.y, br.z,
+		tl.x, tl.y, tl.z, br.x, br.y, br.z, tr.x, tr.y, tr.z)
+	r.tuv = append(r.tuv,
+		u0, v0, u0, v1, u1, v1,
+		u0, v0, u1, v1, u1, v0)
+}

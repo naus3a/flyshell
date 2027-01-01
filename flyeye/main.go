@@ -72,6 +72,9 @@ func main() {
 	lift := flag.Float64("lift", d.Lift, "how far above the circle its contents sit")
 	tri := flag.Float64("tri", d.Tri, "size of the triangle standing for a subfolder")
 	fileText := flag.Float64("file-text", d.FileText, "world height of a filename")
+	hexPx := flag.Float64("hex", d.Hex, "world height of a line in the readout beside a file")
+	revealFor := flag.Float64("reveal", d.Reveal, "seconds for a readout to open and to close")
+	shade := flag.Float64("shade", d.Shade, "how opaque the readout's backing is; 0 leaves it bare")
 	step := flag.Float64("step", d.Step, "how far each folder drops below the one before it")
 	flag.Parse()
 
@@ -84,7 +87,7 @@ func main() {
 		"min-radius": minR, "per-elem": perElem, "pad": pad, "jitter": jitter,
 		"area": byArea, "pilot": pilot, "glide": glideFor,
 		"lift": lift, "tri": tri,
-		"file-text": fileText, "step": step, "egg": eggR,
+		"file-text": fileText, "step": step, "egg": eggR, "hex": hexPx, "reveal": revealFor, "shade": shade,
 		"line-width": lineW, "glow": glowStr, "blur": blurPx, "rounds": rounds,
 		"bg": bg, "bg-spread": bgSpread, "fog": fog,
 		"gap": gap, "tree": treePx, "log": logPx,
@@ -279,6 +282,7 @@ func main() {
 	var lv logView
 
 	var g glide
+	var rv reveal
 	eggVer := 0
 	warned, glowWarned := false, false
 	last := glfw.GetTime()
@@ -322,6 +326,10 @@ func main() {
 				}
 			}
 		}
+
+		// the readout follows her attention: only the file she is facing
+		// gets one, and it opens and closes as that changes
+		rv.step(facing, float32(dt), float32(cfg.Reveal))
 
 		cam.speed = float32(cfg.Speed)
 		cam.sens = float32(cfg.Look)
@@ -406,7 +414,7 @@ func main() {
 
 		r.begin(fw, fh)
 
-		paint(r, mvp, sc, cam, &cfg, worldPx)
+		paint(r, mvp, sc, cam, &cfg, worldPx, fly, &rv)
 
 		// the tree and the log are flat on the screen: no distance, no fog
 		r.fog = 0
@@ -435,7 +443,7 @@ func main() {
 //
 // The circles, the cubes and the lines between folders were uploaded once and
 // cost nothing to draw again. Only what has to face the camera is rebuilt.
-func paint(r *renderer, mvp mat4, sc *scene, cam *camera, cfg *config, worldPx float64) {
+func paint(r *renderer, mvp mat4, sc *scene, cam *camera, cfg *config, worldPx float64, fly *state, rv *reveal) {
 	right := cam.right()
 	up := right.cross(cam.forward())
 
@@ -451,13 +459,109 @@ func paint(r *renderer, mvp mat4, sc *scene, cam *camera, cfg *config, worldPx f
 	}
 	r.flushText(mvp, white)
 
-	// a name rides on top of its own shape, lifted in world Y rather than
-	// screen up, so it holds still while you orbit
+	// a folder's name, and the way back out, ride on top of their own shape,
+	// lifted in world Y rather than screen up so they hold still while you
+	// orbit. A file's name is in its readout instead.
 	nameScale := float32(cfg.FileText) / linePx
 	for _, d := range sc.discs {
 		for _, m := range d.marks {
+			if m.kind == markFile {
+				continue
+			}
 			r.label(m.at.add(vec3{0, nameGap(m, cfg), 0}), m.name, right, up, nameScale)
 		}
 	}
 	r.flushText(mvp, dim)
+
+	paintPanels(r, mvp, sc, cfg, right, up, linePx, fly, rv)
+}
+
+// paintPanels writes the readout beside every file: its name, then what she
+// smelled in it. Two passes, because a flush carries one colour and the
+// channel indices are told apart from their strengths.
+func paintPanels(r *renderer, mvp mat4, sc *scene, cfg *config, right, up vec3,
+	linePx float32, fly *state, rv *reveal) {
+	if cfg.Hex <= 0 || fly == nil {
+		return
+	}
+	path, open, ok := rv.showing()
+	if !ok {
+		return
+	}
+	// find the mark it belongs to, which is one of the ring she is standing in
+	var at vec3
+	var name string
+	var found bool
+	for _, d := range sc.discs {
+		for _, m := range d.marks {
+			if m.kind == markFile && m.n != nil && m.n.path == path {
+				at, name, found = m.at, m.name, true
+			}
+		}
+	}
+	if !found {
+		return
+	}
+
+	sx := float32(cfg.Hex) / linePx
+	sy := sx * open // the panel opens and closes by squashing
+	lineH := float32(cfg.Hex) * open
+	gap := float32(cfg.Tri)/2 + float32(cfg.Hex)*0.5
+
+	rows := panelRows(name, fly.smellOf(path))
+
+	// The name is anchored where it would sit in a full readout, so it does
+	// not move when the channels arrive. Room is kept for all of them from
+	// the start: a name that jumps when the data lands is worse than a gap.
+	top := float32(panelHexRows) / 2
+	rowAt := func(i int) vec3 {
+		return at.
+			add(right.scale(gap)).
+			add(up.scale((top - float32(i)) * lineH))
+	}
+
+	// the backing, behind everything, pushed away from the camera so that it
+	// cannot fight the text for the same depth
+	if cfg.Shade > 0 {
+		var wide float32
+		for _, row := range rows {
+			if w := float32(r.face.width(row)) * sx; w > wide {
+				wide = w
+			}
+		}
+		pad := float32(cfg.Hex) * 0.3
+		fwd := up.cross(right) // away from the camera
+		org := rowAt(0).
+			add(right.scale(-pad)).
+			add(up.scale(lineH * 0.85)).
+			add(fwd.scale(float32(cfg.Hex) * 0.1))
+		r.worldRect(org, wide+pad*2,
+			float32(panelHexRows+1)*lineH+pad*2*open, right, up)
+		r.flushText(mvp, rgba{0, 0, 0, float32(cfg.Shade) * open})
+	}
+
+	// the names and the strengths share a colour, the indices have their own
+	for _, idxPass := range []bool{false, true} {
+		for i, row := range rows {
+			org := rowAt(i)
+			if i == 0 { // the name
+				if !idxPass {
+					r.worldText(org, row, right, up, sx, sy)
+				}
+				continue
+			}
+			hexRun(row, func(off int, isIdx bool) {
+				if isIdx != idxPass {
+					return
+				}
+				x := org.add(right.scale(float32(r.face.width(row[:off])) * sx))
+				r.worldText(x, row[off:off+2], right, up, sx, sy)
+			})
+		}
+		if idxPass {
+			r.flushText(mvp, dracula)
+		} else {
+			r.flushText(mvp, sage)
+		}
+	}
 }

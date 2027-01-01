@@ -64,10 +64,20 @@ type state struct {
 	// them, since it speaks twenty times a second.
 	log  []logLine
 	logN int // how many have ever arrived, so the newest can be found
+
+	// the channel order from the K line, and what she has smelled in each
+	// file she has tasted. A file has no entry until she tastes it.
+	chanAt map[string]int
+	smells map[string]smelled
 }
 
 func newState() *state {
-	return &state{eggs: map[string]int{}, alive: true}
+	return &state{
+		eggs:   map[string]int{},
+		chanAt: map[string]int{},
+		smells: map[string]smelled{},
+		alive:  true,
+	}
 }
 
 // snapshot copies what the renderer needs, so the draw never holds the lock.
@@ -97,7 +107,14 @@ func (s *state) read(r io.Reader) {
 				s.root = strings.Join(f[1:], " ")
 			}
 		case "K":
-			// the channel order; the first pass does not draw smells yet
+			// the channel order, which turns a name into the index the hex
+			// panel shows. It arrives before any taste, since the socket
+			// sends it in the preface.
+			if len(f) > 1 {
+				for i, n := range strings.Split(f[1], ",") {
+					s.chanAt[n] = i
+				}
+			}
 		case "P":
 			if len(f) > 2 {
 				s.place = strings.Join(f[2:], " ")
@@ -123,6 +140,11 @@ func (s *state) read(r io.Reader) {
 				if f[1] == "egg" {
 					s.eggs[f[2]]++
 					s.eggVer++
+				}
+				// a tasted file says what it smelled of, which is the only
+				// thing she ever knows about it
+				if f[1] == "taste" && len(f) > 3 {
+					s.smells[f[2]] = s.readSmell(f[3])
 				}
 			}
 		}
@@ -280,4 +302,84 @@ func min(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// smelled is what she found in one file, already laid out as the rows the
+// panel shows. Rendering it once, when the taste arrives, keeps the drawing
+// free of any parsing at all.
+type smelled struct {
+	tasted bool     // she has smelled this file, whatever came of it
+	rows   []string // "1C FF 35 D6": two channel and strength pairs a row
+}
+
+// hexPairs is how many pairs go on one row of the panel.
+const hexPairs = 2
+
+// readSmell turns "VA3=100,VM7d=84,..." into those rows. The channel becomes
+// its index in the K line, and the strength is spread over the whole byte:
+// as emitted it only ever reaches 100, which would leave most of the range
+// unused and read as a mistake to anyone who knows hex.
+func (s *state) readSmell(list string) smelled {
+	if list == "-" || list == "" {
+		// she tasted it and it smelled of nothing: under four bytes, or
+		// nothing above the average. Not the same as never having tasted it.
+		return smelled{tasted: true}
+	}
+	out := smelled{tasted: true}
+	var row []byte
+	n := 0
+	for _, part := range strings.Split(list, ",") {
+		name, rate, ok := strings.Cut(part, "=")
+		if !ok {
+			continue
+		}
+		idx, known := s.chanAt[name]
+		if !known {
+			continue // the K line has not arrived yet
+		}
+		v, err := strconv.Atoi(rate)
+		if err != nil {
+			continue
+		}
+		if len(row) > 0 {
+			row = append(row, ' ')
+		}
+		row = append(row, hexByte(idx)...)
+		row = append(row, ' ')
+		row = append(row, hexByte((v*255+50)/100)...) // rounded, not truncated
+		if n++; n%hexPairs == 0 {
+			out.rows = append(out.rows, string(row))
+			row = row[:0]
+		}
+	}
+	if len(row) > 0 {
+		out.rows = append(out.rows, string(row))
+	}
+	return out
+}
+
+func hexByte(v int) []byte {
+	if v < 0 {
+		v = 0
+	}
+	if v > 255 {
+		v = 255
+	}
+	const digits = "0123456789ABCDEF"
+	return []byte{digits[v>>4], digits[v&15]}
+}
+
+// smellOf is what she found in a file, or nothing if she has not tasted it.
+func (s *state) smellOf(path string) smelled {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.smells[path]
+}
+
+// smellCount is how many files she has tasted, for deciding when the panels
+// need rebuilding.
+func (s *state) smellCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.smells)
 }
