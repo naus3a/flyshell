@@ -60,6 +60,11 @@ func main() {
 	glideFor := flag.Float64("glide", d.Glide, "seconds to turn from one entry of a ring to another")
 	travelFor := flag.Float64("travel", d.Travel, "seconds to travel from one folder to another")
 	eggR := flag.Float64("egg", d.Egg, "radius of one egg")
+	third := flag.Bool("third", d.Third, "watch her from behind rather than through her eyes")
+	body := flag.Float64("body", d.Body, "length of the fly's body, base to tip")
+	camBack := flag.Float64("cam-back", d.CamBack, "how far behind her the camera sits")
+	camOver := flag.Float64("cam-over", d.CamOver, "how far above her the camera sits")
+	camLead := flag.Float64("cam-lead", d.CamLead, "how far ahead of her the camera looks")
 	orbitSlow := flag.Float64("orbit-slow", d.OrbitSlow, "slowest egg orbit, in turns a second")
 	orbitFast := flag.Float64("orbit-fast", d.OrbitFast, "fastest egg orbit, in turns a second")
 	lineW := flag.Float64("line-width", d.LineWidth, "pixels across for the circles and the lines down")
@@ -90,7 +95,8 @@ func main() {
 		"min-radius": minR, "per-elem": perElem, "pad": pad, "jitter": jitter,
 		"area": byArea, "pilot": pilot, "glide": glideFor, "travel": travelFor,
 		"lift": lift, "tri": tri,
-		"file-text": fileText, "step": step, "egg": eggR, "orbit_slow": orbitSlow, "orbit_fast": orbitFast, "hex": hexPx, "reveal": revealFor, "shade": shade,
+		"file-text": fileText, "step": step, "egg": eggR, "third": third, "body": body, "cam_back": camBack,
+		"cam_over": camOver, "cam_lead": camLead, "orbit_slow": orbitSlow, "orbit_fast": orbitFast, "hex": hexPx, "reveal": revealFor, "shade": shade,
 		"line-width": lineW, "glow": glowStr, "blur": blurPx, "rounds": rounds,
 		"bg": bg, "bg-spread": bgSpread, "fog": fog,
 		"gap": gap, "tree": treePx, "log": logPx,
@@ -188,9 +194,11 @@ func main() {
 	// above everything, looking down at it: this is also where the camera
 	// sits whenever she is somewhere that is not drawn, such as the nest root
 	e := extent(sc.discs)
-	cam := &camera{pos: vec3{0, e * 1.9, e * 0.55}}
-	cam.aimAt(vec3{0, 0, 0})
-	home := *cam
+	// what the feed drives, and what the controls drive: her own frame. The
+	// camera is no longer this thing, it hangs off it.
+	her := &camera{pos: vec3{0, e * 1.9, e * 0.55}}
+	her.aimAt(vec3{0, 0, 0})
+	home := *her
 
 	u := newUI(&cfg, *confPath)
 	u.want = float32(*uiPx * dpi)
@@ -204,14 +212,14 @@ func main() {
 		} else {
 			win.SetInputMode(glfw.CursorMode, glfw.CursorNormal)
 		}
-		cam.haveLast = false // never jump on the first movement after a change
+		her.haveLast = false // never jump on the first movement after a change
 	}
 	setCursor()
 
 	win.SetCursorPosCallback(func(_ *glfw.Window, x, y float64) {
 		u.mx, u.my = x*dpi, y*dpi
 		if cfg.Nav && !u.open {
-			cam.look(x, y)
+			her.look(x, y)
 		}
 	})
 
@@ -336,25 +344,25 @@ func main() {
 		// gets one, and it opens and closes as that changes
 		rv.step(facing, float32(dt), float32(cfg.Reveal))
 
-		cam.speed = float32(cfg.Speed)
-		cam.sens = float32(cfg.Look)
+		her.speed = float32(cfg.Speed)
+		her.sens = float32(cfg.Look)
 		switch {
 		case cfg.Nav:
 			// the controls are taken back: she stops driving, and the move
 			// she was making is forgotten so it cannot snap back later
 			g.clear()
 			if !u.editing() {
-				cam.step(win, dt)
+				her.step(win, dt)
 			}
 		case cfg.Pilot && fly != nil:
 			v := fly.snapshot()
 			if eye, target, ok := perchFor(sc, v.place, v.facing, float32(cfg.Lift)); ok {
 				want := camera{pos: eye}
 				want.aimAt(target)
-				g.retarget(cam, want.pos, want.yaw, want.pitch,
+				g.retarget(her, want.pos, want.yaw, want.pitch,
 					float32(cfg.Glide), float32(cfg.Travel))
 			} else {
-				g.retarget(cam, home.pos, home.yaw, home.pitch,
+				g.retarget(her, home.pos, home.yaw, home.pitch,
 					float32(cfg.Glide), float32(cfg.Travel))
 				// the two roots disagreeing is the likely cause, and silence
 				// would make it look like she simply is not moving
@@ -365,7 +373,27 @@ func main() {
 					warned = true
 				}
 			}
-			g.step(cam, float32(dt))
+			g.step(her, float32(dt))
+		}
+
+		// The camera is a child of her node: it is read off her and never
+		// drives her, so the motion is the same motion it always was,
+		// watched from a step behind instead of from inside her head.
+		// A negative cam_back swings it round to face her.
+		cam := her
+		if cfg.Third {
+			c := overShoulder(her, float32(cfg.CamBack),
+				float32(cfg.CamOver), float32(cfg.CamLead))
+			cam = &c
+		}
+
+		// she moves, so her body is handed over again each frame. Drawn only
+		// in the third person: from inside her own head there is nothing to
+		// see but the inside of it.
+		if cfg.Third {
+			r.setBody(her, float32(cfg.Body))
+		} else {
+			r.setBody(her, 0)
 		}
 
 		fw, fh := win.GetFramebufferSize() // not the window size, on a retina screen
@@ -405,6 +433,7 @@ func main() {
 			gw.begin()
 			r.w, r.h = int(gw.w), int(gw.h)
 			r.drawThick(&r.frame, mvp, white, float32(cfg.LineWidth)/glowDivisor)
+			r.drawThick(&r.body, mvp, white, float32(cfg.LineWidth)/glowDivisor)
 			r.drawSigns(mvp, white, float32(cfg.LineWidth)/glowDivisor,
 				float32(cfg.Tri), camRight, camUp)
 			r.drawEggs(mvp, white, float32(cfg.LineWidth)/glowDivisor,
@@ -456,6 +485,7 @@ func paint(r *renderer, mvp mat4, sc *scene, cam *camera, cfg *config, worldPx f
 	up := right.cross(cam.forward())
 
 	r.drawThick(&r.frame, mvp, white, float32(cfg.LineWidth))
+	r.drawThick(&r.body, mvp, white, float32(cfg.LineWidth))
 	r.drawSigns(mvp, white, float32(cfg.LineWidth), float32(cfg.Tri), right, up)
 	r.drawEggs(mvp, white, float32(cfg.LineWidth), float32(cfg.Egg), right, up)
 

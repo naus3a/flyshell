@@ -110,6 +110,7 @@ type renderer struct {
 	signFolder, signBack, signFile        signBuf
 	eggRing                               signBuf
 	eggAt                                 []float32 // scratch for the orbits
+	body                                  thickBuf  // the fly herself, rebuilt each frame
 
 	fillProg                              uint32
 	fillMVP, fillSize                     int32
@@ -224,6 +225,7 @@ func newRenderer(fontName string, worldPx float64) (*renderer, error) {
 	r.thickColor = gl.GetUniformLocation(r.thickProg, gl.Str("uColor\x00"))
 	r.thickFog = gl.GetUniformLocation(r.thickProg, gl.Str("uFog\x00"))
 	r.frame = r.newThick()
+	r.body = r.newThick()
 
 	if r.signProg, err = link(signVert, lineFrag); err != nil {
 		return nil, err

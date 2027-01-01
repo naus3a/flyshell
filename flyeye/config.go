@@ -31,6 +31,11 @@ type config struct {
 	Glide     float64 `json:"glide"`
 	Travel    float64 `json:"travel"`
 	Egg       float64 `json:"egg"`
+	Third     bool    `json:"third"`
+	Body      float64 `json:"body"`
+	CamBack   float64 `json:"cam_back"`
+	CamOver   float64 `json:"cam_over"`
+	CamLead   float64 `json:"cam_lead"`
 	OrbitSlow float64 `json:"orbit_slow"`
 	OrbitFast float64 `json:"orbit_fast"`
 	LineWidth float64 `json:"line_width"`
@@ -68,6 +73,11 @@ func defaults() config {
 		Glide:     0.5,  // seconds to turn from one entry of a ring to another
 		Travel:    1.0,  // seconds to travel from one folder to another
 		Egg:       0.35, // radius of one egg
+		Third:     true, // watch her from behind rather than through her eyes
+		Body:      0.9,  // base to tip
+		CamBack:   3.2,  // how far behind her the camera sits
+		CamOver:   1.1,  // and how far above
+		CamLead:   0.8,  // how far ahead of her it looks, which drops her in frame
 		OrbitSlow: 0.02, // slowest orbit, in turns a second
 		OrbitFast: 0.06, // fastest orbit, in turns a second
 		LineWidth: 2.5,  // pixels across, for the circles and the lines down
@@ -158,6 +168,14 @@ func (c *config) fromFlags(set map[string]any) {
 				c.Travel = *v
 			case "egg":
 				c.Egg = *v
+			case "body":
+				c.Body = *v
+			case "cam_back":
+				c.CamBack = *v
+			case "cam_over":
+				c.CamOver = *v
+			case "cam_lead":
+				c.CamLead = *v
 			case "orbit_slow":
 				c.OrbitSlow = *v
 			case "orbit_fast":
@@ -197,6 +215,8 @@ func (c *config) fromFlags(set map[string]any) {
 				c.Pilot = *v
 			case "nav":
 				c.Nav = *v
+			case "third":
+				c.Third = *v
 			}
 		}
 	})

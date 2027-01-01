@@ -53,6 +53,11 @@ func newUI(c *config, path string) *ui {
 		items: []binding{
 			{name: "navigation", kind: kBool, b: &c.Nav},
 			{name: "fly pilots", kind: kBool, b: &c.Pilot},
+			{name: "third person", kind: kBool, b: &c.Third},
+			{name: "body", kind: kFloat, f: &c.Body},
+			{name: "cam_back", kind: kFloat, f: &c.CamBack},
+			{name: "cam_over", kind: kFloat, f: &c.CamOver},
+			{name: "cam_lead", kind: kFloat, f: &c.CamLead},
 			{name: "turn", kind: kFloat, f: &c.Glide},
 			{name: "travel", kind: kFloat, f: &c.Travel},
 			{name: "speed", kind: kFloat, f: &c.Speed},
