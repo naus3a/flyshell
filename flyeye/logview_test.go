@@ -183,3 +183,28 @@ func TestOnlyHerWordsReachTheLog(t *testing.T) {
 		t.Fatalf("the oldest line is %q, want the wake", got[0])
 	}
 }
+
+// The atlas is rasterised at a corrected size so that a line of text is
+// exactly as tall as asked, which is what lets it be drawn one texel to one
+// pixel instead of being scaled down.
+func TestFitSize(t *testing.T) {
+	// a face whose lines come out 25% taller than its nominal size
+	const ratio = 1.25
+	for _, want := range []float64{8, 12, 13, 32, 64} {
+		got := fitSize(want, want, want*ratio)
+		// rasterising at that size would give a line of got*ratio
+		if line := got * ratio; line < want-0.01 || line > want+0.01 {
+			t.Fatalf("asking for %v gave size %v, whose line is %v", want, got, line)
+		}
+	}
+	// a face that already fits is left alone
+	if got := fitSize(12, 12, 12); got != 12 {
+		t.Fatalf("a face that already fits was changed to %v", got)
+	}
+	// and a broken measurement does not produce a zero or negative size
+	for _, bad := range []float64{0, -3} {
+		if got := fitSize(12, 12, bad); got != 12 {
+			t.Fatalf("line=%v gave size %v, want the size unchanged", bad, got)
+		}
+	}
+}

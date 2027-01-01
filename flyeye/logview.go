@@ -49,6 +49,7 @@ func (lv *logView) draw(r *renderer, w, h, px float32, lines []string) {
 	if px <= 0 || len(lines) == 0 {
 		return
 	}
+	r.use(float64(px))
 	m := ortho(w, h)
 	s := px / float32(r.face.line)
 	rowH := px * 1.5

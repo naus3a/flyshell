@@ -226,6 +226,7 @@ func (u *ui) draw(r *renderer, w, h float32) {
 	if !u.open {
 		return
 	}
+	r.use(float64(u.px))
 	m := ortho(w, h)
 	s := u.px / float32(r.face.line) // atlas pixels to panel pixels
 

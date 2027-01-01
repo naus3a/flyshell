@@ -257,11 +257,10 @@ func main() {
 	}
 	fmt.Fprintf(os.Stderr, "# %s\n", gl.GoStr(gl.GetString(gl.VERSION)))
 
-	face, err := newTypeface(*fontName, 32*dpi) // rasterised large, scaled down in use
-	if err != nil {
-		die(err)
-	}
-	r, err := newRenderer(face)
+	// the world labels are rasterised large, because they are scaled by
+	// distance and there is no one screen size to match
+	worldPx := 32 * dpi
+	r, err := newRenderer(*fontName, worldPx)
 	if err != nil {
 		die(err)
 	}
@@ -390,7 +389,7 @@ func main() {
 			r.clear()
 		}
 
-		paint(r, mvp, sc, cam, &cfg, float32(face.line))
+		paint(r, mvp, sc, cam, &cfg, worldPx)
 
 		// the tree sits on top of the space, in screen pixels
 		r.overlayOn()
@@ -418,7 +417,7 @@ func main() {
 //
 // The circles, the cubes and the lines between folders were uploaded once and
 // cost nothing to draw again. Only what has to face the camera is rebuilt.
-func paint(r *renderer, mvp mat4, sc *scene, cam *camera, cfg *config, linePx float32) {
+func paint(r *renderer, mvp mat4, sc *scene, cam *camera, cfg *config, worldPx float64) {
 	right := cam.right()
 	up := right.cross(cam.forward())
 
@@ -426,6 +425,9 @@ func paint(r *renderer, mvp mat4, sc *scene, cam *camera, cfg *config, linePx fl
 	r.drawThick(&r.signs, mvp, white, float32(cfg.LineWidth))
 	r.drawStatic(mvp, white)
 	r.drawEggs(mvp, white)
+
+	r.use(worldPx) // the world's own atlas, before any text is built
+	linePx := float32(r.face.line)
 
 	for _, d := range sc.discs {
 		r.label(d.centre, d.n.name, right, up, float32(cfg.Text)/linePx)

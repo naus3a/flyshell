@@ -112,6 +112,7 @@ func (tv *treeView) draw(r *renderer, w, h float32, px float32, here, facing str
 	if px <= 0 || len(tv.rows) == 0 {
 		return
 	}
+	r.use(float64(px)) // rasterised at this size, so the type is sharp
 	m := ortho(w, h)
 	s := px / float32(r.face.line)
 	rowH := px * 1.5

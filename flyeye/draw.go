@@ -89,8 +89,21 @@ type renderer struct {
 	frame                                      thickBuf
 	signs                                      thickBuf
 
+	// One atlas per type size. Text drawn on the screen at a fixed size is
+	// rasterised at exactly that size, so a texel is a pixel and the glyphs
+	// are as sharp as the face allows. Scaling one big atlas down to 12px,
+	// which is what this used to do, is soft whatever font is loaded.
+	fontName string
+	atlases  map[int]*atlas
+	bad      map[int]bool // sizes that would not rasterise, so they are not retried
+
 	face *typeface
 	w, h int
+}
+
+type atlas struct {
+	face *typeface
+	tex  uint32
 }
 
 func compile(src string, kind uint32) (uint32, error) {
@@ -140,8 +153,12 @@ func link(vertSrc, fragSrc string) (uint32, error) {
 	return p, nil
 }
 
-func newRenderer(face *typeface) (*renderer, error) {
-	r := &renderer{face: face}
+func newRenderer(fontName string, worldPx float64) (*renderer, error) {
+	r := &renderer{
+		fontName: fontName,
+		atlases:  map[int]*atlas{},
+		bad:      map[int]bool{},
+	}
 
 	var err error
 	if r.lineProg, err = link(lineVert, lineFrag); err != nil {
@@ -198,16 +215,6 @@ func newRenderer(face *typeface) (*renderer, error) {
 	gl.EnableVertexAttribArray(1)
 	gl.VertexAttribPointer(1, 2, gl.FLOAT, false, 0, nil)
 
-	gl.GenTextures(1, &r.tex)
-	gl.BindTexture(gl.TEXTURE_2D, r.tex)
-	gl.PixelStorei(gl.UNPACK_ALIGNMENT, 1) // one byte per texel, rows unpadded
-	gl.TexImage2D(gl.TEXTURE_2D, 0, gl.R8, int32(face.w), int32(face.h), 0,
-		gl.RED, gl.UNSIGNED_BYTE, gl.Ptr(face.pixels))
-	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
-	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
-	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
-
 	gl.UseProgram(r.textProg)
 	r.textMVP = gl.GetUniformLocation(r.textProg, gl.Str("uMVP\x00"))
 	r.textColor = gl.GetUniformLocation(r.textProg, gl.Str("uColor\x00"))
@@ -218,6 +225,11 @@ func newRenderer(face *typeface) (*renderer, error) {
 	gl.DepthFunc(gl.LESS)
 	gl.Enable(gl.BLEND)
 	gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
+
+	// the atlas the world labels use; the panels make their own
+	if err := r.use(worldPx); err != nil {
+		return nil, err
+	}
 	return r, nil
 }
 
@@ -553,4 +565,66 @@ func (r *renderer) drawEggs(mvp mat4, c rgba) {
 	gl.UniformMatrix4fv(r.lineMVP, 1, false, &mvp[0])
 	gl.Uniform4f(r.lineColor, c.r, c.g, c.b, c.a)
 	gl.DrawArrays(gl.LINES, 0, r.eggN)
+}
+
+// use selects the atlas for a line height of px screen pixels, making it if
+// this is the first time that size has been asked for. Everything drawn after
+// it, until the next call, comes from that atlas.
+//
+// The face is rasterised twice: once to find out how tall its lines come out
+// at a given size, then again at a size corrected so that a line is px tall.
+// That makes the scale factor the callers apply come out at one, which is the
+// whole point of having more than one atlas.
+func (r *renderer) use(px float64) error {
+	key := int(px + 0.5)
+	if key < 6 {
+		key = 6
+	}
+	if a, ok := r.atlases[key]; ok {
+		r.face, r.tex = a.face, a.tex
+		return nil
+	}
+	if r.bad[key] {
+		return nil // already tried and failed: keep whatever is current
+	}
+
+	f, err := newTypeface(r.fontName, float64(key))
+	if err != nil {
+		r.bad[key] = true
+		if r.face != nil {
+			return nil
+		}
+		return err
+	}
+	if f.line > 0 && f.line != key {
+		if adj, err2 := newTypeface(r.fontName, fitSize(float64(key), float64(key), float64(f.line))); err2 == nil {
+			f = adj
+		}
+	}
+
+	var tex uint32
+	gl.GenTextures(1, &tex)
+	gl.BindTexture(gl.TEXTURE_2D, tex)
+	gl.PixelStorei(gl.UNPACK_ALIGNMENT, 1) // one byte per texel, rows unpadded
+	gl.TexImage2D(gl.TEXTURE_2D, 0, gl.R8, int32(f.w), int32(f.h), 0,
+		gl.RED, gl.UNSIGNED_BYTE, gl.Ptr(f.pixels))
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+
+	r.atlases[key] = &atlas{face: f, tex: tex}
+	r.face, r.tex = f, tex
+	return nil
+}
+
+// fitSize is the size to rasterise at so that a line of text comes out want
+// pixels tall, given that rasterising at "at" produced a line of "line".
+// Line height is very nearly proportional to size, so one correction lands
+// close enough that the scale the callers apply is one.
+func fitSize(want, at, line float64) float64 {
+	if line <= 0 {
+		return at
+	}
+	return at * want / line
 }
