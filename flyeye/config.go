@@ -29,6 +29,7 @@ type config struct {
 	Step      float64 `json:"step"`
 	Pilot     bool    `json:"pilot"`
 	Glide     float64 `json:"glide"`
+	Travel    float64 `json:"travel"`
 	Egg       float64 `json:"egg"`
 	LineWidth float64 `json:"line_width"`
 	Glow      float64 `json:"glow"`
@@ -62,7 +63,8 @@ func defaults() config {
 		FileText:  1.1,
 		Step:      4,    // must exceed lift + gap, or a line down has no room
 		Pilot:     true, // she flies it; navigation takes the controls back
-		Glide:     0.5,  // seconds to ease from one perch to the next
+		Glide:     0.5,  // seconds to turn from one entry of a ring to another
+		Travel:    1.0,  // seconds to travel from one folder to another
 		Egg:       0.35, // radius of one egg
 		LineWidth: 2.5,  // pixels across, for the circles and the lines down
 		Glow:      0.75, // how much of the blurred frame is laid underneath
@@ -148,6 +150,8 @@ func (c *config) fromFlags(set map[string]any) {
 				c.Step = *v
 			case "glide":
 				c.Glide = *v
+			case "travel":
+				c.Travel = *v
 			case "egg":
 				c.Egg = *v
 			case "line-width":

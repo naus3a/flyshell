@@ -34,7 +34,7 @@ func TestAimAtItselfDoesNothing(t *testing.T) {
 // Standing in a folder and facing one of its entries: level, and Y up.
 func TestPerchIsLevelAndUpright(t *testing.T) {
 	c := defaults()
-	s := buildScene(deepTree(), c)
+	s := buildScene(deepTree(), c, nil)
 
 	for _, d := range s.discs {
 		for _, m := range d.marks {
@@ -69,7 +69,7 @@ func TestPerchIsLevelAndUpright(t *testing.T) {
 
 func TestPerchStandsAtTheCentre(t *testing.T) {
 	c := defaults()
-	s := buildScene(deepTree(), c)
+	s := buildScene(deepTree(), c, nil)
 	d := s.discs[0]
 	eye, _, ok := perchFor(s, d.n.path, "", float32(c.Lift))
 	if !ok {
@@ -89,7 +89,7 @@ func TestPerchStandsAtTheCentre(t *testing.T) {
 func TestPerchRefusesWhatIsNotDrawn(t *testing.T) {
 	c := defaults()
 	tr := deepTree()
-	s := buildScene(tr, c)
+	s := buildScene(tr, c, nil)
 
 	for _, place := range []string{
 		tr.root.path,            // the nest root has no disc of its own
@@ -106,7 +106,7 @@ func TestPerchRefusesWhatIsNotDrawn(t *testing.T) {
 // She can face the way back out, and that must aim at the way back out.
 func TestFacingDotDot(t *testing.T) {
 	c := defaults()
-	s := buildScene(deepTree(), c)
+	s := buildScene(deepTree(), c, nil)
 
 	var inner *disc
 	for _, d := range s.discs {
@@ -143,7 +143,7 @@ func TestEmptyFolderFacesOutward(t *testing.T) {
 	sub := &node{name: "sub", path: "/r/hollow/sub", dir: true, parent: hollow, depth: 2}
 	hollow.children = append(hollow.children, sub)
 
-	s := buildScene(&tree{root: root}, c)
+	s := buildScene(&tree{root: root}, c, nil)
 	d := s.byPath["/r/hollow/sub"]
 	if d == nil || len(d.marks) != 1 { // only ".."
 		t.Fatalf("expected a folder holding nothing but the way back: %+v", d)
@@ -170,7 +170,7 @@ func TestEmptyFolderFacesOutward(t *testing.T) {
 func TestPilotFromATickStream(t *testing.T) {
 	c := defaults()
 	tr := deepTree()
-	s := buildScene(tr, c)
+	s := buildScene(tr, c, nil)
 
 	st := newState()
 	st.read(strings.NewReader(strings.Join([]string{
@@ -304,7 +304,7 @@ func TestGlideLandsExactly(t *testing.T) {
 	cam := &camera{pos: vec3{0, 0, 0}, yaw: 0, pitch: 0}
 	var g glide
 	to := vec3{10, 5, -20}
-	g.retarget(cam, to, 1.2, -0.3, 0.5)
+	g.retarget(cam, to, 1.2, -0.3, 0.5, 0.5)
 
 	// part way there it is between the two, not at either
 	g.step(cam, 0.25)
@@ -334,7 +334,7 @@ func TestGlideTakesTheShortWayRound(t *testing.T) {
 	const deg = math.Pi / 180
 	cam := &camera{yaw: 170 * deg}
 	var g glide
-	g.retarget(cam, cam.pos, -170*deg, 0, 0.5)
+	g.retarget(cam, cam.pos, -170*deg, 0, 0.5, 0.5)
 
 	// every step of the way it must stay on the near side; it must not sweep
 	// back through zero
@@ -351,11 +351,11 @@ func TestGlideTakesTheShortWayRound(t *testing.T) {
 func TestRetargetMidMoveDoesNotSnapBack(t *testing.T) {
 	cam := &camera{}
 	var g glide
-	g.retarget(cam, vec3{100, 0, 0}, 0, 0, 0.5)
+	g.retarget(cam, vec3{100, 0, 0}, 0, 0, 0.5, 0.5)
 	g.step(cam, 0.25)
 	midway := cam.pos
 
-	g.retarget(cam, vec3{0, 100, 0}, 0, 0, 0.5)
+	g.retarget(cam, vec3{0, 100, 0}, 0, 0, 0.5, 0.5)
 	if g.fromPos != midway {
 		t.Fatalf("the new move starts from %+v, want where it had got to, %+v",
 			g.fromPos, midway)
@@ -373,12 +373,12 @@ func TestRetargetToTheSamePlaceIsIgnored(t *testing.T) {
 	cam := &camera{}
 	var g glide
 	to := vec3{3, 4, 5}
-	g.retarget(cam, to, 0.7, -0.1, 0.5)
+	g.retarget(cam, to, 0.7, -0.1, 0.5, 0.5)
 	g.step(cam, 0.2)
 	at := cam.pos
 
 	for i := 0; i < 5; i++ {
-		g.retarget(cam, to, 0.7, -0.1, 0.5) // same perch, over and over
+		g.retarget(cam, to, 0.7, -0.1, 0.5, 0.5) // same perch, over and over
 	}
 	if g.fromPos != (vec3{}) || g.t == 0 {
 		t.Fatal("asking for the same perch restarted the move")
@@ -393,7 +393,7 @@ func TestGlideOfZeroSnaps(t *testing.T) {
 	cam := &camera{}
 	var g glide
 	to := vec3{1, 2, 3}
-	g.retarget(cam, to, 0.5, 0.25, 0)
+	g.retarget(cam, to, 0.5, 0.25, 0, 0)
 	g.step(cam, 0.016)
 	if cam.pos != to || !near(cam.yaw, 0.5) || !near(cam.pitch, 0.25) {
 		t.Fatalf("a glide of zero did not snap: %+v", cam.pos)
@@ -405,7 +405,7 @@ func TestClearedGlideStartsFromWhereYouLeftIt(t *testing.T) {
 	cam := &camera{}
 	var g glide
 	to := vec3{50, 0, 0}
-	g.retarget(cam, to, 0, 0, 0.5)
+	g.retarget(cam, to, 0, 0, 0.5, 0.5)
 	g.step(cam, 0.25)
 
 	g.clear() // navigation switched on
@@ -415,8 +415,46 @@ func TestClearedGlideStartsFromWhereYouLeftIt(t *testing.T) {
 		t.Fatalf("a cleared move still drove the camera to %+v", cam.pos)
 	}
 
-	g.retarget(cam, to, 0, 0, 0.5) // navigation switched off again
+	g.retarget(cam, to, 0, 0, 0.5, 0.5) // navigation switched off again
 	if g.fromPos != (vec3{-9, 9, -9}) {
 		t.Fatalf("the move resumed from %+v, not from where it was left", g.fromPos)
+	}
+}
+
+// Turning on the spot and travelling between folders take their own times.
+func TestTurningAndTravellingDiffer(t *testing.T) {
+	const turn, travel = 0.5, 1.0
+	cam := &camera{}
+	var g glide
+
+	// the first move is an arrival, which is travel
+	g.retarget(cam, vec3{10, 0, 0}, 0, 0, turn, travel)
+	if g.dur != travel {
+		t.Fatalf("arriving took %v, want the travel time %v", g.dur, travel)
+	}
+	for i := 0; i < 200; i++ {
+		g.step(cam, 1.0/60)
+	}
+
+	// only the aim changes: she is looking at another entry of the same ring
+	g.retarget(cam, vec3{10, 0, 0}, 1.2, 0, turn, travel)
+	if g.dur != turn {
+		t.Fatalf("turning on the spot took %v, want the turn time %v", g.dur, turn)
+	}
+	for i := 0; i < 200; i++ {
+		g.step(cam, 1.0/60)
+	}
+
+	// the eye moves: she has walked into another folder
+	g.retarget(cam, vec3{40, -4, 9}, 1.2, 0, turn, travel)
+	if g.dur != travel {
+		t.Fatalf("walking into a folder took %v, want the travel time %v", g.dur, travel)
+	}
+
+	// and asking for the perch it is already heading to still does nothing
+	before := g.t
+	g.retarget(cam, vec3{40, -4, 9}, 1.2, 0, turn, travel)
+	if g.t != before {
+		t.Fatal("asking for the same perch restarted the move")
 	}
 }

@@ -57,7 +57,8 @@ func main() {
 	jitter := flag.Float64("jitter", d.Jitter, "how far a folder may wander off its cell, 0 to 1")
 	byArea := flag.Bool("area", d.Area, "count sets the area instead of the radius")
 	pilot := flag.Bool("pilot", d.Pilot, "the fly drives the camera")
-	glideFor := flag.Float64("glide", d.Glide, "seconds to ease from one perch to the next")
+	glideFor := flag.Float64("glide", d.Glide, "seconds to turn from one entry of a ring to another")
+	travelFor := flag.Float64("travel", d.Travel, "seconds to travel from one folder to another")
 	eggR := flag.Float64("egg", d.Egg, "radius of one egg")
 	lineW := flag.Float64("line-width", d.LineWidth, "pixels across for the circles and the lines down")
 	fog := flag.Float64("fog", d.Fog, "distance at which things are half hidden; 0 for none")
@@ -85,7 +86,7 @@ func main() {
 	cfg.fromFlags(map[string]any{
 		"nav": nav, "speed": speed, "look": sens, "fov": fov, "text": textH,
 		"min-radius": minR, "per-elem": perElem, "pad": pad, "jitter": jitter,
-		"area": byArea, "pilot": pilot, "glide": glideFor,
+		"area": byArea, "pilot": pilot, "glide": glideFor, "travel": travelFor,
 		"lift": lift, "tri": tri,
 		"file-text": fileText, "step": step, "egg": eggR, "hex": hexPx, "reveal": revealFor, "shade": shade,
 		"line-width": lineW, "glow": glowStr, "blur": blurPx, "rounds": rounds,
@@ -348,9 +349,11 @@ func main() {
 			if eye, target, ok := perchFor(sc, v.place, v.facing, float32(cfg.Lift)); ok {
 				want := camera{pos: eye}
 				want.aimAt(target)
-				g.retarget(cam, want.pos, want.yaw, want.pitch, float32(cfg.Glide))
+				g.retarget(cam, want.pos, want.yaw, want.pitch,
+					float32(cfg.Glide), float32(cfg.Travel))
 			} else {
-				g.retarget(cam, home.pos, home.yaw, home.pitch, float32(cfg.Glide))
+				g.retarget(cam, home.pos, home.yaw, home.pitch,
+					float32(cfg.Glide), float32(cfg.Travel))
 				// the two roots disagreeing is the likely cause, and silence
 				// would make it look like she simply is not moving
 				if v.place != "" && v.place != t.root.path && !warned {

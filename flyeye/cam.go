@@ -208,9 +208,19 @@ type glide struct {
 // a change part way through a move continues from the middle of it rather
 // than snapping back. Asking for the perch it is already heading to does
 // nothing, which is the ordinary case every frame she holds still.
-func (g *glide) retarget(cam *camera, pos vec3, yaw, pitch, dur float32) {
+//
+// Turning and travelling take different times. Which is which needs no
+// bookkeeping: standing in a folder and looking from one entry to the next
+// leaves the eye where it is, so a destination that moves the eye is a
+// journey between folders and a destination that only changes the aim is a
+// turn on the spot.
+func (g *glide) retarget(cam *camera, pos vec3, yaw, pitch, turnFor, travelFor float32) {
 	if g.set && g.toPos == pos && g.wantYaw == yaw && g.toPitch == pitch {
 		return
+	}
+	dur := turnFor
+	if !g.set || g.toPos != pos {
+		dur = travelFor
 	}
 	g.fromPos, g.fromYaw, g.fromPitch = cam.pos, cam.yaw, cam.pitch
 	g.toPos, g.toPitch = pos, pitch
