@@ -36,6 +36,7 @@ type config struct {
 	Blur      float64 `json:"blur"`
 	Rounds    float64 `json:"rounds"`
 	Gap       float64 `json:"gap"`
+	Tree      float64 `json:"tree"`
 }
 
 func defaults() config {
@@ -66,7 +67,8 @@ func defaults() config {
 		// It has to clear the triangle and the name above that, which at the
 		// sizes here comes to tri/2 + file text * 1.2, or about 1.9: this
 		// leaves a little air over that.
-		Gap: 2.2,
+		Gap:  2.2,
+		Tree: 12, // type size of the tree down the left; 0 hides it
 	}
 }
 
@@ -146,6 +148,8 @@ func (c *config) fromFlags(set map[string]any) {
 				c.Rounds = *v
 			case "gap":
 				c.Gap = *v
+			case "tree":
+				c.Tree = *v
 			}
 		case *bool:
 			switch f.Name {

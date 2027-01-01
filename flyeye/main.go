@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"runtime"
 
 	"github.com/go-gl/gl/v3.3-core/gl"
@@ -63,6 +64,7 @@ func main() {
 	blurPx := flag.Float64("blur", d.Blur, "texels per blur tap")
 	rounds := flag.Float64("rounds", d.Rounds, "how many times the blur is run")
 	gap := flag.Float64("gap", d.Gap, "where the line down stops above the folder it reaches")
+	treePx := flag.Float64("tree", d.Tree, "type size of the tree down the left; 0 hides it")
 	lift := flag.Float64("lift", d.Lift, "how far above the circle its contents sit")
 	cube := flag.Float64("cube", d.Cube, "side of the cube standing for a file")
 	tri := flag.Float64("tri", d.Tri, "size of the triangle standing for a subfolder")
@@ -81,7 +83,7 @@ func main() {
 		"lift": lift, "cube": cube, "tri": tri,
 		"file-text": fileText, "step": step, "egg": eggR,
 		"line-width": lineW, "glow": glowStr, "blur": blurPx, "rounds": rounds,
-		"gap": gap,
+		"gap": gap, "tree": treePx,
 	})
 	if found {
 		fmt.Fprintf(os.Stderr, "# settings from %s\n", *confPath)
@@ -270,6 +272,7 @@ func main() {
 	if err != nil {
 		die(err)
 	}
+	tv := newTreeView(t)
 
 	var g glide
 	eggVer := 0
@@ -302,6 +305,17 @@ func main() {
 				r.buildStatic(sc, &cfg)
 				r.buildEggs(sc, &cfg)
 				r.buildFrame(sc)
+			}
+		}
+
+		place, facing := "", ""
+		if fly != nil {
+			v := fly.snapshot()
+			place = v.place
+			if m, ok := sc.byPath[place]; ok {
+				if _, found := m.markNamed(v.facing); found && v.facing != ".." {
+					facing = filepath.Join(place, v.facing)
+				}
 			}
 		}
 
@@ -375,6 +389,14 @@ func main() {
 		}
 
 		paint(r, mvp, sc, cam, &cfg, float32(face.line))
+
+		// the tree sits on top of the space, in screen pixels
+		r.overlayOn()
+		tv.follow(int((float32(fh)-float32(cfg.Tree)*2.4)/(float32(cfg.Tree)*1.5)),
+			facing, place)
+		tv.ease(float32(dt))
+		tv.draw(r, float32(fw), float32(fh), float32(cfg.Tree), place, facing)
+		r.overlayOff()
 
 		r.overlayOn()
 		u.draw(r, float32(fw), float32(fh))

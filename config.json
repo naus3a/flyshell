@@ -21,5 +21,6 @@
 	"glow": 3,
 	"blur": 2,
 	"rounds": 2,
-	"gap": 1
+	"gap": 1,
+	"tree": 25
 }

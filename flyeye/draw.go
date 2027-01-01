@@ -58,6 +58,9 @@ var (
 	white = rgba{0.92, 0.92, 0.92, 1}
 	dim   = rgba{0.38, 0.38, 0.38, 1}
 	red   = rgba{0.85, 0.12, 0.12, 1}
+	// the sage of the synapse log in pocketfly, #a3b18a: close to a tinted
+	// grey, so it sits in the palette without becoming a second accent
+	sage = rgba{0.639, 0.694, 0.541, 1}
 )
 
 type renderer struct {
