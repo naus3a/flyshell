@@ -65,6 +65,7 @@ func main() {
 	rounds := flag.Float64("rounds", d.Rounds, "how many times the blur is run")
 	gap := flag.Float64("gap", d.Gap, "where the line down stops above the folder it reaches")
 	treePx := flag.Float64("tree", d.Tree, "type size of the tree down the left; 0 hides it")
+	logPx := flag.Float64("log", d.Log, "type size of her log down the right; 0 hides it")
 	lift := flag.Float64("lift", d.Lift, "how far above the circle its contents sit")
 	cube := flag.Float64("cube", d.Cube, "side of the cube standing for a file")
 	tri := flag.Float64("tri", d.Tri, "size of the triangle standing for a subfolder")
@@ -83,7 +84,7 @@ func main() {
 		"lift": lift, "cube": cube, "tri": tri,
 		"file-text": fileText, "step": step, "egg": eggR,
 		"line-width": lineW, "glow": glowStr, "blur": blurPx, "rounds": rounds,
-		"gap": gap, "tree": treePx,
+		"gap": gap, "tree": treePx, "log": logPx,
 	})
 	if found {
 		fmt.Fprintf(os.Stderr, "# settings from %s\n", *confPath)
@@ -273,6 +274,7 @@ func main() {
 		die(err)
 	}
 	tv := newTreeView(t)
+	var lv logView
 
 	var g glide
 	eggVer := 0
@@ -396,6 +398,11 @@ func main() {
 			facing, place)
 		tv.ease(float32(dt))
 		tv.draw(r, float32(fw), float32(fh), float32(cfg.Tree), place, facing)
+		if fly != nil && cfg.Log > 0 {
+			rows := int((float32(fh) - float32(cfg.Log)*2.4) / (float32(cfg.Log) * 1.5))
+			lv.raw = fly.logTail(rows, lv.raw)
+			lv.draw(r, float32(fw), float32(fh), float32(cfg.Log), lv.raw)
+		}
 		r.overlayOff()
 
 		r.overlayOn()

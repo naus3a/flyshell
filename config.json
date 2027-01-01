@@ -1,5 +1,5 @@
 {
-	"nav": true,
+	"nav": false,
 	"speed": 40,
 	"look": 0.0022,
 	"fov": 52,
@@ -22,5 +22,6 @@
 	"blur": 2,
 	"rounds": 2,
 	"gap": 1,
-	"tree": 25
+	"tree": 25,
+	"log": 25
 }

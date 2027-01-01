@@ -68,6 +68,7 @@ func newUI(c *config, path string) *ui {
 			{name: "step", kind: kFloat, f: &c.Step, layout: true},
 			{name: "egg", kind: kFloat, f: &c.Egg, layout: true},
 			{name: "tree view", kind: kFloat, f: &c.Tree},
+			{name: "log", kind: kFloat, f: &c.Log},
 			{name: "line gap", kind: kFloat, f: &c.Gap, layout: true},
 			{name: "line width", kind: kFloat, f: &c.LineWidth},
 			{name: "glow", kind: kFloat, f: &c.Glow},

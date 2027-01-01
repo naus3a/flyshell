@@ -37,6 +37,7 @@ type config struct {
 	Rounds    float64 `json:"rounds"`
 	Gap       float64 `json:"gap"`
 	Tree      float64 `json:"tree"`
+	Log       float64 `json:"log"`
 }
 
 func defaults() config {
@@ -69,6 +70,7 @@ func defaults() config {
 		// leaves a little air over that.
 		Gap:  2.2,
 		Tree: 12, // type size of the tree down the left; 0 hides it
+		Log:  12, // type size of her log down the right; 0 hides it
 	}
 }
 
@@ -150,6 +152,8 @@ func (c *config) fromFlags(set map[string]any) {
 				c.Gap = *v
 			case "tree":
 				c.Tree = *v
+			case "log":
+				c.Log = *v
 			}
 		case *bool:
 			switch f.Name {

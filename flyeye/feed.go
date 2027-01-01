@@ -58,6 +58,12 @@ type state struct {
 	eggs    map[string]int
 	eggVer  int
 	alive   bool // still receiving
+
+	// what she has said lately, for the log down the right. Only the lines
+	// meant to be read go in here: the machine-readable stream would drown
+	// them, since it speaks twenty times a second.
+	log  []string
+	logN int // how many have ever arrived, so the newest can be found
 }
 
 func newState() *state {
@@ -111,6 +117,7 @@ func (s *state) read(r io.Reader) {
 		default:
 			if len(f) > 2 {
 				s.verb = f[1]
+				s.say(in.Text())
 				// "lay" is the decision; "egg" is the one that reached the
 				// disk and can be found there, which is what gets drawn
 				if f[1] == "egg" {
@@ -173,4 +180,39 @@ func (s *state) eggCounts() map[string]int {
 		out[k] = v
 	}
 	return out
+}
+
+// logCap is how much of her talk is kept. The window shows far less; the rest
+// is headroom so a burst is not lost between frames.
+const logCap = 512
+
+func (s *state) say(line string) {
+	if len(s.log) < logCap {
+		s.log = append(s.log, line)
+	} else {
+		s.log[s.logN%logCap] = line
+	}
+	s.logN++
+}
+
+// logTail copies the newest n lines, oldest first, into dst. The buffer is
+// reused so that drawing every frame allocates nothing.
+func (s *state) logTail(n int, dst []string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dst = dst[:0]
+	if n <= 0 || len(s.log) == 0 {
+		return dst
+	}
+	have := len(s.log)
+	if n > have {
+		n = have
+	}
+	if have < logCap { // not yet wrapped round
+		return append(dst, s.log[have-n:]...)
+	}
+	for i := n; i > 0; i-- {
+		dst = append(dst, s.log[(s.logN-i)%logCap])
+	}
+	return dst
 }
