@@ -509,39 +509,69 @@ func paintPanels(r *renderer, mvp mat4, sc *scene, cfg *config, right, up vec3,
 	sx := float32(cfg.Hex) / linePx
 	sy := sx * open // the panel opens and closes by squashing
 	lineH := float32(cfg.Hex) * open
-	gap := float32(cfg.Tri)/2 + float32(cfg.Hex)*0.5
+
+	// clear of the mark: the readout used to touch the salt circle, which
+	// read as one object rather than a thing and its label
+	gap := float32(cfg.Tri)/2 + float32(cfg.Hex)*1.5
 
 	rows := panelRows(name, fly.smellOf(path))
 
 	// The name is anchored where it would sit in a full readout, so it does
 	// not move when the channels arrive. Room is kept for all of them from
 	// the start: a name that jumps when the data lands is worse than a gap.
-	top := float32(panelHexRows) / 2
+	//
+	// titleBand is the air under the name, where the rule goes, in lines.
+	const titleBand = 0.45
+	rowOff := func(i int) float32 {
+		if i == 0 {
+			return 0
+		}
+		return float32(i) + titleBand
+	}
+	top := rowOff(panelHexRows) / 2 // the full block centred on the mark
 	rowAt := func(i int) vec3 {
 		return at.
 			add(right.scale(gap)).
-			add(up.scale((top - float32(i)) * lineH))
+			add(up.scale((top - rowOff(i)) * lineH))
 	}
 
-	// the backing, behind everything, pushed away from the camera so that it
-	// cannot fight the text for the same depth
-	if cfg.Shade > 0 {
-		var wide float32
-		for _, row := range rows {
-			if w := float32(r.face.width(row)) * sx; w > wide {
-				wide = w
-			}
+	// the corners of the backing, which the border and the rule share
+	var wide float32
+	for _, row := range rows {
+		if w := float32(r.face.width(row)) * sx; w > wide {
+			wide = w
 		}
-		pad := float32(cfg.Hex) * 0.3
+	}
+	if w := float32(r.face.width("1C FF 35 D6")) * sx; w > wide {
+		wide = w // a short name must not make a narrow window
+	}
+	pad := float32(cfg.Hex) * 0.4
+	boxTop := rowAt(0).add(up.scale(lineH * 0.85)).add(right.scale(-pad))
+	boxW := wide + pad*2
+	boxH := (rowOff(panelHexRows)+0.85+0.3)*lineH + pad*open
+
+	// the backing, pushed away from the camera so it cannot fight the text
+	// for the same depth
+	if cfg.Shade > 0 {
 		fwd := up.cross(right) // away from the camera
-		org := rowAt(0).
-			add(right.scale(-pad)).
-			add(up.scale(lineH * 0.85)).
-			add(fwd.scale(float32(cfg.Hex) * 0.1))
-		r.worldRect(org, wide+pad*2,
-			float32(panelHexRows+1)*lineH+pad*2*open, right, up)
+		r.worldRect(boxTop.add(fwd.scale(float32(cfg.Hex)*0.1)),
+			boxW, boxH, right, up)
 		r.flushText(mvp, rgba{0, 0, 0, float32(cfg.Shade) * open})
 	}
+
+	// a thin border, and a rule under the name: this reads as a small window
+	// rather than as text floating on a dark patch
+	tl := boxTop
+	tr := tl.add(right.scale(boxW))
+	bl := tl.add(up.scale(-boxH))
+	br := bl.add(right.scale(boxW))
+	r.line(tl, tr)
+	r.line(tr, br)
+	r.line(br, bl)
+	r.line(bl, tl)
+	rule := rowAt(0).add(up.scale(-lineH * 0.5))
+	r.line(rule.add(right.scale(-pad)), rule.add(right.scale(wide+pad)))
+	r.flushLines(mvp, white)
 
 	// the names and the strengths share a colour, the indices have their own
 	for _, idxPass := range []bool{false, true} {
