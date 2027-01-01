@@ -60,6 +60,8 @@ func main() {
 	glideFor := flag.Float64("glide", d.Glide, "seconds to ease from one perch to the next")
 	eggR := flag.Float64("egg", d.Egg, "radius of one egg")
 	lineW := flag.Float64("line-width", d.LineWidth, "pixels across for the circles and the lines down")
+	bg := flag.Float64("bg", d.Bg, "how much of the ground gradient is laid down; 0 is flat black")
+	bgSpread := flag.Float64("bg-spread", d.BgSpread, "how quickly the ground falls off toward the corners")
 	glowStr := flag.Float64("glow", d.Glow, "how much of the blurred frame is laid underneath")
 	blurPx := flag.Float64("blur", d.Blur, "texels per blur tap")
 	rounds := flag.Float64("rounds", d.Rounds, "how many times the blur is run")
@@ -83,6 +85,7 @@ func main() {
 		"lift": lift, "tri": tri,
 		"file-text": fileText, "step": step, "egg": eggR,
 		"line-width": lineW, "glow": glowStr, "blur": blurPx, "rounds": rounds,
+		"bg": bg, "bg-spread": bgSpread,
 		"gap": gap, "tree": treePx, "log": logPx,
 	})
 	if found {
@@ -380,13 +383,17 @@ func main() {
 			r.drawSigns(mvp, white, float32(cfg.LineWidth)/glowDivisor,
 				float32(cfg.Tri), camRight, camUp)
 			gw.blur(int(cfg.Rounds), float32(cfg.Blur))
-			gw.composite(fw, fh, float32(cfg.Glow))
 		}
 
-		r.begin(fw, fh)
-		if !lit {
-			r.clear()
+		// the ground is laid on the window first, then the glow is added
+		// over it, so the gradient shows through wherever the glow is dark
+		gw.background(fw, fh, float32(cfg.Bg), float32(cfg.BgSpread), aspect)
+		if lit {
+			gw.composite(fw, fh, float32(cfg.Glow))
 		}
+		gw.ready()
+
+		r.begin(fw, fh)
 
 		paint(r, mvp, sc, cam, &cfg, worldPx)
 

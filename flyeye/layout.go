@@ -394,14 +394,11 @@ func dirsOf(n *node) []*node {
 	return out
 }
 
-// nameGap is how far above a mark its name sits: clear of whatever shape
-// stands there, plus a little air.
+// nameGap is how far above a mark its name sits: clear of the shape standing
+// there, plus a little air. Every mark on a ring is now the same size, so
+// there is one answer.
 func nameGap(m mark, c *config) float32 {
-	size := c.Cube
-	if m.kind != markFile {
-		size = c.Tri
-	}
-	return float32(size/2 + c.FileText*0.7)
+	return float32(c.Tri/2 + c.FileText*0.7)
 }
 
 // ---- the fly at the controls ----

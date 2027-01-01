@@ -24,7 +24,6 @@ type config struct {
 	Jitter    float64 `json:"jitter"`
 	Area      bool    `json:"area"`
 	Lift      float64 `json:"lift"`
-	Cube      float64 `json:"cube"`
 	Tri       float64 `json:"tri"`
 	FileText  float64 `json:"file_text"`
 	Step      float64 `json:"step"`
@@ -38,6 +37,8 @@ type config struct {
 	Gap       float64 `json:"gap"`
 	Tree      float64 `json:"tree"`
 	Log       float64 `json:"log"`
+	Bg        float64 `json:"bg"`
+	BgSpread  float64 `json:"bg_spread"`
 }
 
 func defaults() config {
@@ -53,7 +54,6 @@ func defaults() config {
 		Jitter:    0.6,
 		Area:      false,
 		Lift:      1.2,
-		Cube:      0.9,
 		Tri:       1.1,
 		FileText:  1.1,
 		Step:      4,    // must exceed lift + gap, or a line down has no room
@@ -68,9 +68,11 @@ func defaults() config {
 		// It has to clear the triangle and the name above that, which at the
 		// sizes here comes to tri/2 + file text * 1.2, or about 1.9: this
 		// leaves a little air over that.
-		Gap:  2.2,
-		Tree: 12, // type size of the tree down the left; 0 hides it
-		Log:  12, // type size of her log down the right; 0 hides it
+		Gap:      2.2,
+		Tree:     12,  // type size of the tree down the left; 0 hides it
+		Log:      12,  // type size of her log down the right; 0 hides it
+		Bg:       1,   // how much of the ground gradient is laid down; 0 is flat black
+		BgSpread: 1.4, // how quickly it falls off toward the corners
 	}
 }
 
@@ -128,8 +130,6 @@ func (c *config) fromFlags(set map[string]any) {
 				c.Jitter = *v
 			case "lift":
 				c.Lift = *v
-			case "cube":
-				c.Cube = *v
 			case "tri":
 				c.Tri = *v
 			case "file-text":
@@ -154,6 +154,10 @@ func (c *config) fromFlags(set map[string]any) {
 				c.Tree = *v
 			case "log":
 				c.Log = *v
+			case "bg":
+				c.Bg = *v
+			case "bg-spread":
+				c.BgSpread = *v
 			}
 		case *bool:
 			switch f.Name {

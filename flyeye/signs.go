@@ -75,10 +75,15 @@ func triUpSegs() []seg {
 	}
 }
 
+// saltSegments is how round the circle is. The template is uploaded once, so
+// this costs nothing to store; it does multiply the vertices the card shades
+// per instance, which is the only reason not to make it enormous.
+const saltSegments = 32
+
 // a file: a circle cut by its horizontal diameter, the alchemical mark for
 // salt, which is the fixed residue left behind. A file is exactly that.
 func saltSegs() []seg {
-	const segs = 12
+	const segs = saltSegments
 	out := make([]seg, 0, segs+1)
 	px, py := float32(0.5), float32(0)
 	for i := 1; i <= segs; i++ {

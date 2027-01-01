@@ -39,6 +39,27 @@ void main() {
 }
 ` + "\x00"
 
+// The ground the whole thing sits on: a radial fall-off from the middle,
+// dark enough that the white lines still carry the picture. The hue is here
+// and nowhere else, so this is the line to change to re-tint the space.
+const bgFrag = `#version 330 core
+in vec2 vUV;
+uniform float uStrength;
+uniform float uSpread;
+uniform float uAspect;
+out vec4 fragColor;
+void main() {
+	// a true circle rather than an ellipse stretched to the window, measured
+	// out to the corner so the fall-off always lands at the same place
+	vec2 d = (vUV - 0.5) * vec2(uAspect, 1.0);
+	float r = clamp(length(d) / length(vec2(uAspect, 1.0) * 0.5), 0.0, 1.0);
+
+	vec3 core = vec3(0.039, 0.051, 0.078); // a cold near-black
+	vec3 rim = vec3(0.0);
+	fragColor = vec4(mix(core, rim, pow(r, uSpread)) * uStrength, 1.0);
+}
+` + "\x00"
+
 const compFrag = `#version 330 core
 in vec2 vUV;
 uniform sampler2D uTex;
@@ -59,6 +80,9 @@ type glow struct {
 	blurTex, blurStp int32
 	compProg         uint32
 	compTex, compStr int32
+
+	bgProg                    uint32
+	bgStr, bgSpread, bgAspect int32
 }
 
 const glowDivisor = 2 // the glow is worked out at half the window's size
@@ -82,6 +106,14 @@ func newGlow() (*glow, error) {
 	g.compTex = gl.GetUniformLocation(g.compProg, gl.Str("uTex\x00"))
 	g.compStr = gl.GetUniformLocation(g.compProg, gl.Str("uStrength\x00"))
 	gl.Uniform1i(g.compTex, 0)
+
+	if g.bgProg, err = link(quadVert, bgFrag); err != nil {
+		return nil, fmt.Errorf("background: %w", err)
+	}
+	gl.UseProgram(g.bgProg)
+	g.bgStr = gl.GetUniformLocation(g.bgProg, gl.Str("uStrength\x00"))
+	g.bgSpread = gl.GetUniformLocation(g.bgProg, gl.Str("uSpread\x00"))
+	g.bgAspect = gl.GetUniformLocation(g.bgProg, gl.Str("uAspect\x00"))
 
 	// one triangle strip covering the screen, in clip space already
 	quad := []float32{-1, -1, 1, -1, -1, 1, 1, 1}
@@ -167,21 +199,45 @@ func (g *glow) blur(rounds int, radius float32) {
 	}
 }
 
-// composite lays the blurred frame down on the window as the base layer, then
-// hands drawing back with depth testing on and the buffer cleared of depth.
-func (g *glow) composite(w, h int, strength float32) {
+// background clears the window and lays the gradient down. It always runs, so
+// it is also what clears the screen: at a strength of zero it simply draws
+// black, which is what a bare clear would have done anyway.
+func (g *glow) background(w, h int, strength, spread, aspect float32) {
 	gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
 	gl.Viewport(0, 0, int32(w), int32(h))
 	gl.ClearColor(0, 0, 0, 1)
 	gl.Clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
 
+	gl.Disable(gl.DEPTH_TEST)
+	gl.Disable(gl.BLEND) // the ground is written, not mixed into anything
+	gl.UseProgram(g.bgProg)
+	gl.BindVertexArray(g.quadVAO)
+	gl.Uniform1f(g.bgStr, strength)
+	gl.Uniform1f(g.bgSpread, spread)
+	gl.Uniform1f(g.bgAspect, aspect)
+	gl.DrawArrays(gl.TRIANGLE_STRIP, 0, 4)
+	gl.Enable(gl.BLEND)
+}
+
+// composite adds the blurred frame over the ground. It adds rather than
+// replaces, so the gradient shows through wherever the glow is dark.
+func (g *glow) composite(w, h int, strength float32) {
+	gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
+	gl.Viewport(0, 0, int32(w), int32(h))
+
+	gl.BlendFunc(gl.ONE, gl.ONE)
 	gl.UseProgram(g.compProg)
 	gl.BindVertexArray(g.quadVAO)
 	gl.ActiveTexture(gl.TEXTURE0)
 	gl.BindTexture(gl.TEXTURE_2D, g.tex[0])
 	gl.Uniform1f(g.compStr, strength)
 	gl.DrawArrays(gl.TRIANGLE_STRIP, 0, 4)
+	gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
+}
 
+// ready hands drawing back to the scene, with depth testing on and only the
+// depth buffer cleared: the ground and the glow must survive.
+func (g *glow) ready() {
 	gl.Enable(gl.DEPTH_TEST)
 	gl.Clear(gl.DEPTH_BUFFER_BIT)
 }

@@ -263,13 +263,6 @@ func (r *renderer) begin(w, h int) {
 	r.tuv = r.tuv[:0]
 }
 
-// clear wipes the screen, for when there is no glow to lay down first.
-func (r *renderer) clear() {
-	gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
-	gl.ClearColor(0, 0, 0, 1)
-	gl.Clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
-}
-
 func (r *renderer) line(a, b vec3) {
 	r.verts = append(r.verts, a.x, a.y, a.z, b.x, b.y, b.z)
 }

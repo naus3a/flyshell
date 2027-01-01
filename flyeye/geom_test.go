@@ -529,28 +529,29 @@ func TestTriangleFacesCameraAndPointsDown(t *testing.T) {
 	}
 }
 
-// A name must clear the shape it sits on, whichever shape that is.
-func TestNameGapFollowsTheShape(t *testing.T) {
+// Every mark on a ring is the same size now, so a name clears its shape
+// whichever shape that is.
+func TestNameGapClearsTheShape(t *testing.T) {
 	c := defaults()
-	c.Cube, c.Tri, c.FileText = 1, 4, 2
+	c.Tri, c.FileText = 4, 2
 
-	file := mark{name: "f", kind: markFile}
-	folder := mark{name: "d", kind: markDir}
-	back := mark{name: "..", kind: markUp}
-
-	if got, want := nameGap(file, &c), float32(1.0/2+2*0.7); !near(got, want) {
-		t.Fatalf("a file's name sits at %v, want %v", got, want)
-	}
-	for _, m := range []mark{folder, back} {
-		if got, want := nameGap(m, &c), float32(4.0/2+2*0.7); !near(got, want) {
+	for _, m := range []mark{
+		{name: "f", kind: markFile},
+		{name: "d", kind: markDir},
+		{name: "..", kind: markUp},
+	} {
+		got := nameGap(m, &c)
+		if want := float32(4.0/2 + 2*0.7); !near(got, want) {
 			t.Fatalf("%s sits at %v, want %v", m.name, got, want)
 		}
+		if got <= float32(c.Tri/2) {
+			t.Fatalf("%s overlaps its own shape", m.name)
+		}
 	}
-	if nameGap(folder, &c) <= nameGap(file, &c) {
-		t.Fatal("the bigger shape did not push its name further out")
-	}
-	if nameGap(file, &c) <= float32(c.Cube/2) || nameGap(folder, &c) <= float32(c.Tri/2) {
-		t.Fatal("a name overlaps its own shape")
+	// a bigger mark pushes its name further out
+	c.Tri = 8
+	if nameGap(mark{kind: markFile}, &c) <= float32(4.0/2+2*0.7) {
+		t.Fatal("growing the mark did not move its name")
 	}
 }
 
@@ -836,5 +837,53 @@ func TestDefaultGapClearsTheNameWithoutClamping(t *testing.T) {
 					d.n.name, dp[1].y, top)
 			}
 		}
+	}
+}
+
+// The salt mark must be a closed circle in the camera's plane with its
+// horizontal diameter across it, and nothing off that plane.
+func TestSaltIsACircleWithItsDiameter(t *testing.T) {
+	c := &camera{sens: 0.01}
+	c.look(0, 0)
+	c.look(90, -40) // some arbitrary direction
+	right := c.right()
+	up := right.cross(c.forward())
+	fwd := c.forward()
+
+	r := &renderer{}
+	centre := vec3{3, -2, 7}
+	r.salt(centre, 2, right, up) // radius 1
+
+	if n := len(r.verts) / 6; n != saltSegments+1 {
+		t.Fatalf("%d lines, want %d round plus the diameter", n, saltSegments)
+	}
+
+	var onBar int
+	for i := 0; i < len(r.verts); i += 3 {
+		d := vec3{r.verts[i], r.verts[i+1], r.verts[i+2]}.sub(centre)
+		if off := d.dot(fwd); off > 1e-4 || off < -1e-4 {
+			t.Fatalf("a vertex is %v off the plane facing the camera", off)
+		}
+		// radius 1, so the squared length is 1: every vertex is on the rim,
+		// the diameter's two ends included
+		if !near(d.dot(d), 1) {
+			t.Fatalf("a vertex is %v from the centre, want 1", d.dot(d))
+		}
+		if near(d.dot(up), 0) {
+			onBar++
+		}
+	}
+	// the diameter is horizontal in the camera's frame: its ends and the two
+	// segment joins there sit at the centre's own height
+	if onBar < 4 {
+		t.Fatalf("only %d vertices lie on the horizontal", onBar)
+	}
+
+	// and it closes: the last point of the rim meets the first
+	first := vec3{r.verts[0], r.verts[1], r.verts[2]}
+	rim := saltSegments * 6
+	last := vec3{r.verts[rim-3], r.verts[rim-2], r.verts[rim-1]}
+	if d := last.sub(first); !near(d.dot(d), 0) {
+		t.Fatalf("the circle does not close: %+v to %+v", first, last)
 	}
 }

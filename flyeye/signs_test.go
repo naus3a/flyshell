@@ -92,7 +92,7 @@ func TestTemplates(t *testing.T) {
 	}{
 		{"folder", triDownSegs(), 3},
 		{"back", triUpSegs(), 3},
-		{"file", saltSegs(), 13},
+		{"file", saltSegs(), saltSegments + 1}, // round, plus the diameter
 	} {
 		if len(tc.segs) != tc.lines {
 			t.Fatalf("%s has %d lines, want %d", tc.name, len(tc.segs), tc.lines)

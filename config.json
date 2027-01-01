@@ -10,7 +10,6 @@
 	"jitter": 0.6,
 	"area": false,
 	"lift": 1.2,
-	"cube": 0.9,
 	"tri": 1.1,
 	"file_text": 0.5,
 	"step": 3,
@@ -23,5 +22,7 @@
 	"rounds": 2,
 	"gap": 1,
 	"tree": 25,
-	"log": 25
+	"log": 25,
+	"bg": 1.2,
+	"bg_spread": 2.5
 }
