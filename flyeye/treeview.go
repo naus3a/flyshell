@@ -183,15 +183,27 @@ func (tv *treeView) draw(r *renderer, w, h float32, px float32, here, facing str
 	}
 	r.flushLines(m, sage)
 
-	// and the names
-	for i := first; i < first+visible+1 && i < len(tv.rows); i++ {
-		rw := tv.rows[i]
-		y := top + float32(i-first)*rowH + yOff
-		name := rw.n.name
-		if rw.n.dir && rw.depth > 0 {
-			name += "/"
-		}
-		r.text2d(tx(rw.depth), y+rowH*0.1, name, s)
+	// and the names, in two passes: one colour to a flush, and the folder
+	// she is in and the file she is facing are in the other colour
+	marked := func(p string) bool {
+		return p != "" && (p == here || p == facing)
 	}
-	r.flushText(m, sage)
+	for _, pass := range []struct {
+		sel bool
+		c   rgba
+	}{{false, sage}, {true, dracula}} {
+		for i := first; i < first+visible+1 && i < len(tv.rows); i++ {
+			rw := tv.rows[i]
+			if marked(rw.n.path) != pass.sel {
+				continue
+			}
+			y := top + float32(i-first)*rowH + yOff
+			name := rw.n.name
+			if rw.n.dir && rw.depth > 0 {
+				name += "/"
+			}
+			r.text2d(tx(rw.depth), y+rowH*0.1, name, s)
+		}
+		r.flushText(m, pass.c)
+	}
 }

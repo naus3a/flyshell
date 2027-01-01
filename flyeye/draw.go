@@ -61,6 +61,9 @@ var (
 	// the sage of the synapse log in pocketfly, #a3b18a: close to a tinted
 	// grey, so it sits in the palette without becoming a second accent
 	sage = rgba{0.639, 0.694, 0.541, 1}
+	// Dracula purple, #bd93f9: the other accent from pocketfly, kept here for
+	// the one folder and the one file she is attending to right now
+	dracula = rgba{0.741, 0.576, 0.976, 1}
 )
 
 type renderer struct {
