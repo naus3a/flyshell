@@ -227,6 +227,21 @@ func (f *fly) window() (map[string]int, float64, bool) {
 }
 
 // smell reads what a path smells of, once.
+// scent writes a smell the way the T line writes the ambient one: the short
+// channel names, as the K line lists them, and whole numbers. A reader that
+// can parse one can parse the other.
+func scent(os []odor) string {
+	if len(os) == 0 {
+		return "-" // she smelled nothing, which the T line also says with a dash
+	}
+	parts := make([]string, 0, len(os))
+	for _, o := range os {
+		parts = append(parts, fmt.Sprintf("%s=%.0f",
+			strings.TrimPrefix(o.channel, "ORN_"), o.hz))
+	}
+	return strings.Join(parts, ",")
+}
+
 func (f *fly) smell(path string) []odor {
 	if s, ok := f.smells[path]; ok {
 		return s
@@ -740,7 +755,7 @@ func (f *fly) step(t float64, to string) {
 	default:
 		// a file is not somewhere to stand. She tastes it and turns away,
 		// otherwise she would face it and taste it again forever.
-		f.emit("%.0f taste %s %d\n", t, p, len(f.smell(p)))
+		f.emit("%.0f taste %s %s\n", t, p, scent(f.smell(p)))
 		if n := len(f.ring); n > 0 {
 			f.heading = (f.heading + 1) % n
 		}

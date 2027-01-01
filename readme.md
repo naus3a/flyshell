@@ -66,6 +66,15 @@ reached the disk is emitted as `egg`. Events go to stdout, one per line:
     2150 lay /tmp/world/logs 1
     7700 lay /tmp/world/src/deep 3
 
+A tasted file says what it smelled of, in the same notation the tick stream
+uses for the ambient smell and an egg label uses for its place:
+
+    1000 taste /tmp/world/etc/passwd VA3=100,VM7d=84,DC1=78,VM1=59,DA2=53,D=44,VA7l=39,DL5=33
+
+Short channel names as the `K` line lists them, strongest first, the strongest
+always 100, and a bare `-` when a file smelled of nothing at all. At most
+`-top` of them.
+
 `-log` adds a line per window on stderr with the rise, which is the thing worth watching.
 
 ## What is in an egg
